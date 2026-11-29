@@ -45,6 +45,7 @@ import (
 	"lara4ever/internal/projects"
 	pkgpty "lara4ever/internal/pty"
 	"lara4ever/internal/queueworker"
+	"lara4ever/internal/quicktunnel"
 	"lara4ever/internal/relocate"
 	"lara4ever/internal/services"
 	"lara4ever/internal/sourcecontrol"
@@ -107,6 +108,7 @@ type App struct {
 	deploymentExecutor        deploymentExecutor
 	deploymentEmit            func(string, any)
 	devsrv                    *devserver.Manager
+	tunnels                   *quicktunnel.Manager
 	queue                     *queueworker.Manager
 	agents                    *pkgagents.Manager
 	agentUsage                *pkgagents.UsageManager
@@ -261,6 +263,7 @@ func NewApp() *App {
 		caddy:     vhost.NewCaddyConfigurator(paths.CaddySites()),
 		terminals: pkgpty.NewRegistry(),
 		projects:  scanner,
+		tunnels:   quicktunnel.New(quicktunnel.NewBinaryResolver(filepath.Join(paths.Bin(), "cloudflared"))),
 		creator: func() *projects.Creator {
 			c := projects.NewCreator(root, paths.Cache(), paths.Bin(), phpMgr.ExeFor)
 			c.SetNodeResolver(func() string {
@@ -854,6 +857,10 @@ func (a *App) startup(ctx context.Context) {
 	})
 
 	go a.services.WatchStatus(ctx, func(name, status string) {
+		// WatchStatus invokes this callback under the service manager lock.
+		if status == "stopped" && (name == "nginx" || name == "apache" || name == "caddy") {
+			go a.stopTunnelsIfWebServerStopped()
+		}
 		wruntime.EventsEmit(ctx, "service:status", name, status)
 	})
 	go func() {
@@ -916,6 +923,9 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	if a.tunnels != nil {
+		a.tunnels.Close()
+	}
 	a.stopAgentActivity()
 	a.cancelDoctorOperations()
 	if a.sourceControl != nil {
@@ -1938,6 +1948,11 @@ func (a *App) applyVhostContext(ctx context.Context, name string, reloadWeb, ens
 }
 
 func (a *App) removeVhostFor(name string) error {
+	a.projectRuntimeMu.Lock()
+	defer a.projectRuntimeMu.Unlock()
+	if _, err := a.stopProjectTunnelLocked(name); err != nil {
+		return err
+	}
 	tld := a.projects.TLD()
 	if tld == "" {
 		tld = "test"
@@ -2757,8 +2772,13 @@ func (a *App) GetProjectVhost(name, server string) (string, error) {
 // edits stay until you click Reset (or change project PHP/TLD, which
 // regenerates).
 func (a *App) SaveProjectVhost(name, server, content string) error {
+	a.projectRuntimeMu.Lock()
+	defer a.projectRuntimeMu.Unlock()
 	p, err := a.vhostFileFor(name, server)
 	if err != nil {
+		return err
+	}
+	if _, err := a.stopProjectTunnelLocked(name); err != nil {
 		return err
 	}
 	if err := os.WriteFile(p, []byte(content), 0644); err != nil {
@@ -3280,7 +3300,12 @@ func (a *App) SetProjectsTLD(tld string) error {
 	if tld == "" {
 		return i18n.Errorf("errors.app.invalidTld", nil)
 	}
+	a.projectRuntimeMu.Lock()
+	defer a.projectRuntimeMu.Unlock()
 	old := a.cfg.Get().Projects
+	if a.tunnels != nil && old.TLD != tld {
+		a.tunnels.StopAll()
+	}
 	managed := map[string]bool{}
 	// Remove vhosts/hosts entries with the previous TLD.
 	if list, _ := a.projects.List(); list != nil {

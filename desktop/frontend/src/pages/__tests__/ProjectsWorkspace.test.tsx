@@ -5,7 +5,7 @@ import Projects from '../Projects';
 import { DialogProvider } from '../../components/dialogs/DialogProvider';
 import { I18nProvider } from '../../lib/i18n';
 
-const backend = vi.hoisted(() => ({ api: {} as Record<string, ReturnType<typeof vi.fn>> }));
+const backend = vi.hoisted(() => ({ api: {} as Record<string, ReturnType<typeof vi.fn>>, copy: vi.fn() }));
 vi.mock('../../../wailsjs/go/main/App', async importOriginal => {
   const original = await importOriginal<Record<string, unknown>>();
   return Object.fromEntries(Object.entries(original).map(([name, value]) => {
@@ -16,7 +16,7 @@ vi.mock('../../../wailsjs/go/main/App', async importOriginal => {
   }));
 });
 vi.mock('../../../wailsjs/runtime', () => ({
-  EventsOn: () => () => {}, EventsOff: () => {}, ClipboardSetText: () => Promise.resolve(true),
+  EventsOn: () => () => {}, EventsOff: () => {}, ClipboardSetText: backend.copy,
 }));
 vi.mock('../../components/SiteDoctorModal', () => ({
   default: ({ open, projectName, onClose }: { open: boolean; projectName: string | null; onClose(): void }) => open
@@ -62,6 +62,7 @@ function expectCalledOnce(mock: ReturnType<typeof vi.fn>, ...args: unknown[]) {
 
 beforeEach(() => {
   localStorage.clear();
+  backend.copy.mockReset().mockResolvedValue(true);
   Object.values(backend.api).forEach(mock => mock.mockReset().mockResolvedValue(undefined));
   backend.api.GetLanguage.mockResolvedValue('en');
   backend.api.GetLanguageOverrides.mockResolvedValue({ catalogues: {}, rejected: [] });
@@ -72,6 +73,7 @@ beforeEach(() => {
   backend.api.ListTerminals.mockResolvedValue({ profiles: [{ kind: 'gitbash', label: 'Git Bash', available: true, path: '' }], defaultKind: 'gitbash', projectKinds: {} });
   backend.api.ListEditors.mockResolvedValue({ profiles: [{ kind: 'vscode', label: 'VS Code', available: true, path: '' }], defaultKind: 'vscode', defaultCustomCmd: '', projectKinds: {}, projectCustomCmds: {} });
   backend.api.GetDevServerStatus.mockResolvedValue({ running: false, pid: 0, port: 0, script: '' });
+  backend.api.GetProjectTunnel.mockResolvedValue({ state: 'stopped', url: '', error: '' });
   backend.api.GetQueueWorkerStatus.mockResolvedValue({ running: false, pid: 0, args: [] });
   backend.api.ListProjectScripts?.mockResolvedValue(['build', 'dev', 'watch']);
   backend.api.ServiceStatus.mockResolvedValue('running');
@@ -80,6 +82,39 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Projects workspace integration', () => {
+  it('shows the selected project’s public test link and copies it with the desktop clipboard', async () => {
+    const url = 'https://project-preview.trycloudflare.com';
+    backend.api.GetProjectTunnel.mockResolvedValue({ state: 'running', url, error: '' });
+    const { flash } = mount();
+    const panel = await select('beta');
+    const tunnel = within(panel).getByRole('region', { name: 'Public test link' });
+    expect(await within(tunnel).findByDisplayValue(url)).toBeTruthy();
+    expect(backend.api.GetProjectTunnel).toHaveBeenCalledWith('beta');
+    fireEvent.click(within(tunnel).getByRole('button', { name: 'Copy link' }));
+    await waitFor(() => expect(flash).toHaveBeenCalledWith('Copied'));
+    expect(backend.copy).toHaveBeenCalledWith(url);
+  });
+
+  it.each([1280, 720])('opens Laravel logs and restores focus at %ipx; also exposes logs for plain projects', async width => {
+    backend.api.ListProjects.mockResolvedValue([project('alpha'), { ...project('plain'), kind: 'plain' }]);
+    backend.api.GetProjectAppLogs.mockResolvedValue({ status: 'available', entries: [], lines: [], sources: ['laravel.log'], truncated: false });
+    mount(width);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select project alpha' }));
+    const panel = await screen.findByRole(width === 720 ? 'dialog' : 'region', { name: /Project details/i });
+    const opener = within(panel).getByRole('button', { name: 'Application logs' });
+    opener.focus(); fireEvent.click(opener);
+    expect(await screen.findByRole('dialog', { name: 'Application logs' })).toBeTruthy();
+    await screen.findByText('The log files are empty.');
+    expectCalledOnce(backend.api.GetProjectAppLogs, 'alpha');
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Application logs' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Application logs' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    if (width === 720) fireEvent.keyDown(panel, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Select project plain' }));
+    const plain = await screen.findByRole(width === 720 ? 'dialog' : 'region', { name: /Project details/i });
+    expect(within(plain).getByRole('button', { name: 'Application logs' })).toBeTruthy();
+  });
+
   it('confirms the HTTPS state and browser URL when no runtime event arrives', async () => {
     backend.api.SetProjectSSL.mockImplementation(async (name: string, enabled: boolean) => {
       expect(name).toBe('alpha');

@@ -52,6 +52,7 @@ export function buildInitScript({ state, theme = "midnight" }) {
     IsStackBootstrapped: () => P(true),
     ListProjects: () => P(S.projects || []),
     GetDevServerStatus: () => P({ running: false, port: 0, projectName: "" }),
+    GetProjectTunnel: () => P({ state: "stopped", url: "", error: "" }),
     GetQueueWorkerStatus: () => P({ running: false, projectName: "" }),
     DiagnoseProject: (name) => P((S.doctor || []).find(report => report.project === name) || null),
     DiagnoseAllProjects: () => P(S.doctor || []),

@@ -1,6 +1,7 @@
 /* Share the app palette with the page, detached detail panel and portal menus. */
 .projects-workspace,
 .projects-detail-surface,
+.app-logs-dialog,
 .projects-browser,
 .projects-browser__tag-menu {
   --projects-surface: color-mix(in srgb, var(--c-bg-2) 94%, var(--c-text));

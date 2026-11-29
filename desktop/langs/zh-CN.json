@@ -639,6 +639,47 @@
     }
   },
   "projects": {
+    "appLogs": {
+      "title": "应用日志",
+      "search": "搜索消息、上下文和堆栈跟踪",
+      "context": "上下文",
+      "extra": "额外数据",
+      "level": "级别",
+      "allLevels": "所有级别",
+      "pause": "暂停跟随",
+      "follow": "跟随最新日志",
+      "refresh": "刷新日志",
+      "error": "无法读取应用日志。请刷新重试；当前显示的是上次成功读取的记录。",
+      "truncated": "仅显示有限的近期记录。较旧或过大的内容可能已被省略。",
+      "paused": "已暂停跟随。恢复后可查看最新记录。",
+      "entries": "日志记录",
+      "retry": "请点击刷新日志重试。",
+      "loading": "正在读取应用日志…",
+      "missing": "尚未找到日志文件。",
+      "directoryRequired": "请为此项目选择日志文件夹。",
+      "wordpressDisabled": "请在 wp-config.php 中启用 WP_DEBUG 和 WP_DEBUG_LOG，以自动读取 WordPress 日志。",
+      "wordpressUnknown": "无法确定 WordPress 日志配置。请手动选择日志文件夹。",
+      "file": "文件",
+      "allFiles": "所有文件",
+      "clear": "清空日志",
+      "clearTitle": "清空此日志？",
+      "clearDescription": "{{path}} 中的所有内容将被永久删除。其他文件将保留。应用运行时可能会产生新记录。",
+      "clearConfirm": "清空此文件",
+      "clearFailed": "无法清空所选日志。请刷新后重试。",
+      "cancel": "取消",
+      "folder": "日志文件夹",
+      "folderLabel": "相对于项目的文件夹",
+      "folderHint": "读取此文件夹中的 .log 文件，例如 var/log。请使用项目内的文件夹；不会扫描子文件夹。",
+      "saveFolder": "保存文件夹",
+      "resetFolder": "恢复自动检测",
+      "saveFailed": "无法保存文件夹。请输入项目内的文件夹后重试。",
+      "automatic": "自动检测",
+      "empty": "日志文件为空。",
+      "noMatches": "没有符合筛选条件的记录。",
+      "raw": "显示纯文本，无法按级别筛选。",
+      "stack": "堆栈跟踪 / 详情",
+      "sources": "文件"
+    },
     "title": "项目",
     "workspace": {
       "subtitle": "管理您的本地开发项目。",
@@ -691,6 +732,7 @@
       "copyPath": "复制项目路径",
       "copyDomain": "复制项目域名",
       "copied": "已复制",
+      "copyFailed": "无法复制到剪贴板。",
       "sharedServices": "共享服务",
       "webAvailable": "Web服务器运行中",
       "webStopped": "Web服务器已停止",
@@ -770,6 +812,15 @@
       "kindInstalled": "{{kind}} {{version}} 已安装",
       "defaultTerminal": "默认终端: {{kind}}",
       "defaultEditor": "默认编辑器: {{kind}}"
+    },
+    "tunnel": {
+      "title": "公开测试链接",
+      "description": "无需注册账号即可通过 Cloudflare 创建临时链接。隧道运行期间，任何获得链接的人都可以访问此项目。",
+      "create": "创建公开链接",
+      "starting": "正在连接 Cloudflare…",
+      "publicLink": "项目公开网址",
+      "copy": "复制链接",
+      "stop": "停止隧道"
     },
     "https": {
       "enable": "启用 HTTPS",
@@ -2511,6 +2562,11 @@
     }
   },
   "errors": {
+    "projectTunnel": {
+      "paused": "请先恢复此项目，再创建公开链接。",
+      "originUnavailable": "请在 LaraEnv 中启动 Web 服务器，并确认可以打开项目的本地地址。",
+      "invalidHost": "项目的本地域名无效，无法创建公开链接。"
+    },
     "services": {
       "unknownService": "未知服务: {{name}}",
       "depFailed": "依赖 {{dep}}",

@@ -640,6 +640,47 @@
     }
   },
   "projects": {
+    "appLogs": {
+      "title": "Logs da aplicação",
+      "search": "Buscar mensagens, contexto e stack traces",
+      "context": "Contexto",
+      "extra": "Dados extras",
+      "level": "Nível",
+      "allLevels": "Todos os níveis",
+      "pause": "Pausar acompanhamento",
+      "follow": "Acompanhar recentes",
+      "refresh": "Atualizar logs",
+      "error": "Não foi possível ler os logs. Atualize para tentar novamente; as entradas exibidas são da última leitura bem-sucedida.",
+      "truncated": "Exibindo um histórico recente limitado. Conteúdo antigo ou muito extenso pode ter sido omitido.",
+      "paused": "Acompanhamento pausado. Retome para ver as entradas mais recentes.",
+      "entries": "Entradas do log",
+      "retry": "Use Atualizar logs para tentar novamente.",
+      "loading": "Lendo logs da aplicação…",
+      "missing": "Nenhum arquivo de log encontrado ainda.",
+      "directoryRequired": "Escolha uma pasta de logs para este projeto.",
+      "wordpressDisabled": "Habilite WP_DEBUG e WP_DEBUG_LOG no wp-config.php para ler os logs do WordPress automaticamente.",
+      "wordpressUnknown": "Não foi possível identificar a configuração de logs do WordPress. Escolha a pasta de logs manualmente.",
+      "file": "Arquivo",
+      "allFiles": "Todos os arquivos",
+      "clear": "Limpar log",
+      "clearTitle": "Limpar este log?",
+      "clearDescription": "Todo o conteúdo de {{path}} será removido permanentemente. Os outros arquivos serão mantidos. Novas entradas podem aparecer enquanto a aplicação estiver em execução.",
+      "clearConfirm": "Esvaziar este arquivo",
+      "clearFailed": "Não foi possível limpar o log selecionado. Atualize e tente novamente.",
+      "cancel": "Cancelar",
+      "folder": "Pasta de logs",
+      "folderLabel": "Pasta relativa ao projeto",
+      "folderHint": "Lê os arquivos .log diretamente nesta pasta, por exemplo var/log. Use uma pasta dentro do projeto; subpastas não são examinadas.",
+      "saveFolder": "Salvar pasta",
+      "resetFolder": "Restaurar detecção automática",
+      "saveFailed": "Não foi possível salvar a pasta. Informe uma pasta dentro do projeto e tente novamente.",
+      "automatic": "Detecção automática",
+      "empty": "Os arquivos de log estão vazios.",
+      "noMatches": "Nenhuma entrada corresponde aos filtros.",
+      "raw": "Exibindo texto simples; o filtro por nível está indisponível.",
+      "stack": "Stack trace / detalhes",
+      "sources": "Arquivos"
+    },
     "title": "Projetos",
     "workspace": {
       "subtitle": "Gerencie seus projetos locais de desenvolvimento.",
@@ -694,6 +735,7 @@
       "copyPath": "Copiar caminho do projeto",
       "copyDomain": "Copiar domínio do projeto",
       "copied": "Copiado",
+      "copyFailed": "Não foi possível copiar para a área de transferência.",
       "sharedServices": "Serviços compartilhados",
       "webAvailable": "Servidor web em execução",
       "webStopped": "Servidor web parado",
@@ -773,6 +815,15 @@
       "kindInstalled": "{{kind}} {{version}} instalado",
       "defaultTerminal": "terminal padrão: {{kind}}",
       "defaultEditor": "editor padrão: {{kind}}"
+    },
+    "tunnel": {
+      "title": "Link público de teste",
+      "description": "Crie um link temporário pela Cloudflare sem precisar de conta. Qualquer pessoa com o link pode acessar este projeto enquanto o túnel estiver ativo.",
+      "create": "Criar link público",
+      "starting": "Conectando à Cloudflare…",
+      "publicLink": "URL pública do projeto",
+      "copy": "Copiar link",
+      "stop": "Encerrar túnel"
     },
     "https": {
       "enable": "Ativar HTTPS",
@@ -2544,6 +2595,11 @@
     }
   },
   "errors": {
+    "projectTunnel": {
+      "paused": "Retome este projeto antes de criar um link público.",
+      "originUnavailable": "Inicie o servidor web no LaraEnv e verifique se o endereço local do projeto abre.",
+      "invalidHost": "O domínio local do projeto é inválido para compartilhamento."
+    },
     "services": {
       "unknownService": "serviço desconhecido: {{name}}",
       "depFailed": "dependência {{dep}}",

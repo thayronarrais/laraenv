@@ -39,6 +39,10 @@
       "desktop/app_localtls_test.go",
       "desktop/app_project_commands.go",
       "desktop/app_project_commands_test.go",
+      "desktop/app_project_logs.go",
+      "desktop/app_project_logs_test.go",
+      "desktop/app_project_tunnel.go",
+      "desktop/app_project_tunnel_test.go",
       "desktop/app_routes.go",
       "desktop/app_runtime.go",
       "desktop/app_runtime_cron.go",
@@ -53,6 +57,8 @@
       "desktop/app_ssl_acl_windows_test.go",
       "desktop/app_ssl_test.go",
       "desktop/app_test.go",
+      "desktop/app_tunnel_probe.go",
+      "desktop/app_tunnel_probe_test.go",
       "desktop/app_workspace_files.go",
       "desktop/app_workspace_files_test.go",
       "desktop/app_workspace_pty.go",
@@ -103,6 +109,7 @@
       "docs/releases/0.5.6.md",
       "docs/releases/0.5.7.md",
       "docs/releases/0.5.8.md",
+      "docs/releases/0.5.9.md",
       "docs/site-doctor.md",
       "docs/source-control.md",
       "docs/ssh-trust-and-passwords.md",
@@ -180,6 +187,10 @@
       },
       {
         "path": "docs/desktop-offline-verification-2026-10-19.md",
+        "reason": "Historical internal planning, inventory or verification report; public usage and current legal evidence are retained separately"
+      },
+      {
+        "path": "docs/issue-16-validation.md",
         "reason": "Historical internal planning, inventory or verification report; public usage and current legal evidence are retained separately"
       },
       {

@@ -4,6 +4,7 @@ package applicationcontext
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -16,25 +17,36 @@ import (
 const evidenceLimit = 256 << 10
 
 type LogEntry struct {
-	Time        string `json:"time,omitempty"`
-	Environment string `json:"environment,omitempty"`
-	Level       string `json:"level"`
-	Message     string `json:"message"`
-	Stack       string `json:"stack,omitempty"`
-	Source      string `json:"source"`
+	Time        string        `json:"time,omitempty"`
+	Environment string        `json:"environment,omitempty"`
+	Level       string        `json:"level"`
+	Message     string        `json:"message"`
+	Stack       string        `json:"stack,omitempty"`
+	Source      string        `json:"source"`
+	Context     *LogJSONValue `json:"context,omitempty"`
+	Extra       *LogJSONValue `json:"extra,omitempty"`
 }
 type Logs struct {
-	Status    string     `json:"status"`
-	Message   string     `json:"message,omitempty"`
-	Lines     []string   `json:"lines"`
-	Entries   []LogEntry `json:"entries"`
-	Errors    []LogEntry `json:"errors"`
-	Sources   []string   `json:"sources"`
-	Truncated bool       `json:"truncated"`
+	Directory           string       `json:"directory"`
+	ConfiguredDirectory string       `json:"configuredDirectory"`
+	Mode                string       `json:"mode"`
+	RawLines            []RawLogLine `json:"rawLines,omitempty"`
+	Status              string       `json:"status"`
+	Message             string       `json:"message,omitempty"`
+	Lines               []string     `json:"lines"`
+	Entries             []LogEntry   `json:"entries"`
+	Errors              []LogEntry   `json:"errors"`
+	Sources             []string     `json:"sources"`
+	Truncated           bool         `json:"truncated"`
+}
+
+type RawLogLine struct {
+	Source string `json:"source"`
+	Text   string `json:"text"`
 }
 
 var logHeader = regexp.MustCompile(`^\[([^\]]{1,64})\] ([A-Za-z0-9_-]{1,64})\.([A-Z]{3,12}): ?(.*)$`)
-var dailyLog = regexp.MustCompile(`^laravel-(\d{4}-\d{2}-\d{2})\.log$`)
+var dailyLog = regexp.MustCompile(`(?i)^.+-(\d{4}-\d{2}-\d{2})\.log$`)
 var secretAssignment = regexp.MustCompile(`(?i)(["']?(?:password|passwd|token|secret|authorization|api[_-]?key|cookie)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)`)
 var bearer = regexp.MustCompile(`(?i)Bearer\s+[A-Za-z0-9._~+/=-]+`)
 
@@ -87,7 +99,21 @@ func readTail(ctx context.Context, root *os.Root, name string, maximum int64) ([
 }
 
 func ReadLogs(ctx context.Context, path string, count int) (Logs, error) {
+	return ReadLogDirectory(ctx, path, "storage/logs", "", true, count)
+}
+
+// ReadLogDirectory confines all reads to a folder within the project. A filename
+// restricts discovery (WordPress); otherwise it reads direct *.log children.
+func ReadLogDirectory(ctx context.Context, path, directory, filename string, parse bool, count int) (Logs, error) {
 	out := Logs{Status: "unavailable", Lines: []string{}, Entries: []LogEntry{}, Errors: []LogEntry{}, Sources: []string{}}
+	if !validLogDirectory(directory) || (filename != "" && !validLogFilename(filename)) {
+		return out, errors.New("invalid log location")
+	}
+	out.Directory = directory
+	out.Mode = "raw"
+	if parse {
+		out.Mode = "laravel"
+	}
 	if count < 0 || count > 500 {
 		return out, errors.New("lines must be between 1 and 500")
 	}
@@ -102,13 +128,18 @@ func ReadLogs(ctx context.Context, path string, count int) (Logs, error) {
 		return out, err
 	}
 	defer root.Close()
-	dir, err := root.Open("storage/logs")
+	logRoot, err := root.OpenRoot(directory)
 	if os.IsNotExist(err) {
-		out.Message = "No Laravel log files found"
+		out.Message = "No log files found"
 		return out, nil
 	}
 	if err != nil {
-		return out, errors.New("Laravel log directory is unavailable or outside the project")
+		return out, errors.New("Log directory is unavailable or outside the project")
+	}
+	defer logRoot.Close()
+	dir, err := logRoot.Open(".")
+	if err != nil {
+		return out, errors.New("Log directory is unavailable")
 	}
 	names, readErr := dir.Readdirnames(4096)
 	dir.Close()
@@ -118,54 +149,116 @@ func ReadLogs(ctx context.Context, path string, count int) (Logs, error) {
 	if len(names) == 4096 {
 		out.Truncated = true
 	}
-	selected := []string{}
+	type logFile struct {
+		name     string
+		modified time.Time
+	}
+	selected := []logFile{}
 	for _, name := range names {
-		if name == "laravel.log" {
-			selected = append(selected, name)
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		if !validLogFilename(name) || (filename != "" && name != filename) {
 			continue
 		}
-		if match := dailyLog.FindStringSubmatch(name); match != nil {
-			if _, err := time.Parse("2006-01-02", match[1]); err == nil {
-				selected = append(selected, name)
-			}
+		// Resolve metadata through the same confined root used to read the file.
+		// Never execute config/logging.php to discover channel paths.
+		info, err := logRoot.Stat(name)
+		if os.IsNotExist(err) {
+			continue // Rotation may remove a file after directory enumeration.
 		}
+		if err != nil {
+			return out, errors.New("Log file is unavailable or outside the log directory")
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		selected = append(selected, logFile{name: name, modified: info.ModTime()})
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(selected)))
+	sort.Slice(selected, func(i, j int) bool {
+		if selected[i].modified.Equal(selected[j].modified) {
+			return selected[i].name > selected[j].name
+		}
+		return selected[i].modified.After(selected[j].modified)
+	})
 	if len(selected) > 8 {
 		selected = selected[:8]
 		out.Truncated = true
 	}
-	type logLine struct{ time, text string }
+	type logLine struct{ time, text, source string }
 	mergedLines := []logLine{}
-	for _, name := range selected {
-		data, cut, err := readTail(ctx, root, "storage/logs/"+name, evidenceLimit/4)
+	for _, file := range selected {
+		name := file.name
+		data, cut, err := readTail(ctx, logRoot, name, evidenceLimit/4)
 		if err != nil {
-			return out, errors.New("Laravel log file is unavailable or outside the project")
+			return out, errors.New("Log file is unavailable or outside the log directory")
 		}
 		out.Truncated = out.Truncated || cut
 		out.Sources = append(out.Sources, name)
-		var entry *LogEntry
-		stamp := ""
+		var header []string
+		var body strings.Builder
+		incomplete := false
+		stamp := file.modified.UTC().Format("2006-01-02 15:04:05")
 		if match := dailyLog.FindStringSubmatch(name); match != nil {
-			stamp = match[1] + " 00:00:00"
+			if _, err := time.Parse("2006-01-02", match[1]); err == nil {
+				stamp = match[1] + " 00:00:00"
+			}
+		}
+		flush := func() {
+			if header == nil {
+				return
+			}
+			message, stack, ctx, extra, safeBody := parseLogBody(body.String(), incomplete)
+			if ctx == nil {
+				first, rest, _ := strings.Cut(body.String(), "\n")
+				out.Truncated = out.Truncated || len(Redact(first)) > 8192 || len(Redact(rest)) > 8192
+			}
+			out.Entries = append(out.Entries, LogEntry{Time: header[1], Environment: header[2], Level: header[3], Message: message, Stack: stack, Source: name, Context: ctx, Extra: extra})
+			// Parsed JSON is reconstructed from redacted values, so the raw-lines
+			// API cannot bypass masking via escaped keys, quotes or nested values.
+			safeRecord := "[" + header[1] + "] " + header[2] + "." + header[3] + ": " + safeBody
+			for _, line := range strings.Split(safeRecord, "\n") {
+				if line == "" {
+					continue
+				}
+				if len(line) > 8192 {
+					out.Truncated = true
+				}
+				mergedLines = append(mergedLines, logLine{time: header[1], text: boundedText(line, 8192), source: name})
+			}
+		}
+		appendBody := func(text string) {
+			remaining := logRecordLimit - body.Len()
+			if len(text) > remaining {
+				body.WriteString(text[:remaining])
+				incomplete = true
+				out.Truncated = true
+			} else {
+				body.WriteString(text)
+			}
 		}
 		for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-			line = boundedText(Redact(strings.TrimSuffix(line, "\r")), 8192)
-			if line == "" {
-				continue
-			}
-			if match := logHeader.FindStringSubmatch(line); match != nil {
+			line = strings.TrimSuffix(line, "\r")
+			if match := logHeader.FindStringSubmatch(line); parse && match != nil {
+				flush()
 				stamp = match[1]
-				out.Entries = append(out.Entries, LogEntry{Time: match[1], Environment: match[2], Level: match[3], Message: match[4], Source: name})
-				entry = &out.Entries[len(out.Entries)-1]
-			} else if entry != nil {
-				entry.Stack = boundedText(entry.Stack+"\n"+line, 8192)
+				header = match
+				body.Reset()
+				incomplete = false
+				appendBody(match[4])
+			} else if header != nil {
+				appendBody("\n" + line)
+			} else if line != "" {
+				if len(line) > 8192 {
+					out.Truncated = true
+				}
+				mergedLines = append(mergedLines, logLine{time: stamp, text: boundedText(Redact(line), 8192), source: name})
 			}
-			mergedLines = append(mergedLines, logLine{time: stamp, text: line})
 		}
+		flush()
 	}
 	if len(selected) == 0 {
-		out.Message = "No Laravel single or daily log files found"
+		out.Message = "No log files found"
 		return out, nil
 	}
 	out.Status = "available"
@@ -180,7 +273,8 @@ func ReadLogs(ctx context.Context, path string, count int) (Logs, error) {
 	}
 	budget := evidenceLimit / 2
 	for i := len(out.Entries) - 1; i >= 0; i-- {
-		size := len(out.Entries[i].Message) + len(out.Entries[i].Stack)
+		encoded, _ := json.Marshal(out.Entries[i])
+		size := len(encoded)
 		if size > budget {
 			out.Entries = out.Entries[i+1:]
 			out.Truncated = true
@@ -205,6 +299,11 @@ func ReadLogs(ctx context.Context, path string, count int) (Logs, error) {
 			out.Lines = out.Lines[i+1:]
 			out.Truncated = true
 			break
+		}
+	}
+	if !parse {
+		for _, line := range mergedLines[len(mergedLines)-len(out.Lines):] {
+			out.RawLines = append(out.RawLines, RawLogLine{Source: line.source, Text: line.text})
 		}
 	}
 	return out, nil

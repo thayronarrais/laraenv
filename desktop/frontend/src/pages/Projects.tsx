@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDialogs } from "../components/dialogs/DialogProvider";
-import { Plus, Folder, ExternalLink, Trash2, RefreshCw, Globe, ChevronDown, Code2, FileCode, Lock, Unlock, TerminalSquare, Clock, Play, Square, Terminal, X, Tag, ListOrdered, Stethoscope, Copy } from "lucide-react";
+import { Plus, Folder, ExternalLink, Trash2, RefreshCw, Globe, ChevronDown, Code2, FileCode, Lock, Unlock, TerminalSquare, Clock, Play, Square, Terminal, X, Tag, ListOrdered, Stethoscope, Copy, ScrollText } from "lucide-react";
 import { createPortal } from "react-dom";
 import PortalMenu from "../components/PortalMenu";
 import VhostEditorModal from "../components/VhostEditorModal";
@@ -27,9 +27,11 @@ import JSBadge from "../components/JSBadge";
 import NewProjectModal from "../components/NewProjectModal";
 import DeleteProjectDialog from "../components/DeleteProjectDialog";
 import DevServerLogsModal from "../components/DevServerLogsModal";
+import ProjectAppLogs from "../components/ProjectAppLogs";
 import ProjectsBrowser from "../components/ProjectsBrowser";
 import ProjectTagsModal from "../components/ProjectTagsModal";
 import ProjectCommands from "../components/ProjectCommands";
+import ProjectTunnel from "../components/ProjectTunnel";
 import SiteDoctorModal from "../components/SiteDoctorModal";
 import AgentLauncherMenu, { type AgentID, type AgentProfile, type AgentLaunchDraft } from "../components/AgentLauncherMenu";
 import { nextProxyPort, showProxyToggle } from "./projectProxy";
@@ -125,6 +127,7 @@ export default function Projects({
   const [devMenuOpen, setDevMenuOpen] = useState<string | null>(null);
   const [devCmdModal, setDevCmdModal] = useState<Project | null>(null);
   const [logsFor, setLogsFor] = useState<string | null>(null);
+  const [appLogsFor, setAppLogsFor] = useState<string | null>(null);
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const selectionFocusRef = useRef<HTMLElement | null>(null);
   const selectProject = useCallback((name: string | null) => {
@@ -599,6 +602,7 @@ export default function Projects({
           terminals.projectKinds[p.name] || terminals.defaultKind || terminals.profiles.find(profile => profile.available)?.kind);
       }}
       onShowLogs={() => setLogsFor(p.name)}
+      onShowAppLogs={() => setAppLogsFor(p.name)}
       onWireProxy={() => wireProxy(p)}
       devCommand={cfg.devCommands?.[p.name]?.trim() || cfg.defaultDevCommand?.trim() || ""}
       devMenuOpen={devMenuOpen === p.name}
@@ -659,7 +663,7 @@ export default function Projects({
         {selectedProject && <ProjectDetailsSurface key={selectedProject.name} projectName={selectedProject.name} narrow={narrowDetails}
           returnFocusElement={selectionFocusRef.current}
           getFallbackFocus={() => listRef.current?.querySelector<HTMLElement>('input,button') ?? null}
-          blocked={!!(doctorSelection || editingVhost || deleting || logsFor || editingTags || paramsModal || devCmdModal || modalOpen)}
+          blocked={!!(doctorSelection || editingVhost || deleting || logsFor || appLogsFor || editingTags || paramsModal || devCmdModal || modalOpen)}
           menuOpen={[phpOpen, nodeOpen, termOpen, editorOpen, agentOpen, queueMenuOpen, devMenuOpen].includes(selectedName)}
           onClose={() => setSelectedName(null)}>{detailFor(selectedProject)}</ProjectDetailsSurface>}
       </div>
@@ -696,6 +700,7 @@ export default function Projects({
         open={logsFor !== null}
         onClose={() => setLogsFor(null)}
       />
+      <ProjectAppLogs projectName={appLogsFor} onClose={() => setAppLogsFor(null)} />
       <ProjectTagsModal
         project={editingTags}
         open={editingTags !== null}
@@ -757,7 +762,8 @@ function ProjectDetailsSurface({ projectName, narrow, blocked, menuOpen, returnF
     if (!returnFocusRef.current && document.activeElement instanceof HTMLElement && !panel.contains(document.activeElement)) {
       returnFocusRef.current = document.activeElement;
     }
-    panel.querySelector<HTMLButtonElement>('.project-details-close')?.focus();
+    // A closing child dialog may already have restored its launching control.
+    if (!panel.contains(document.activeElement)) panel.querySelector<HTMLButtonElement>('.project-details-close')?.focus();
     const onKey = (event: KeyboardEvent) => {
       // Child dialogs (including confirmations opened through DialogProvider)
       // own their focus and Escape handling while they are above these details.
@@ -849,6 +855,7 @@ function ProjectDetails(props: {
   onToggleDev: () => void;
   onRunCommand: (command: string) => void;
   onShowLogs: () => void;
+  onShowAppLogs: () => void;
   onWireProxy: () => void;
   devCommand?: string;
   devMenuOpen: boolean;
@@ -870,7 +877,10 @@ function ProjectDetails(props: {
   const domain = p.url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   const copy = async (value: string) => {
     try {
-      if (await ClipboardSetText(value) === false) return;
+      if (await ClipboardSetText(value) === false) {
+        props.flash(t('projects.workspace.copyFailed'));
+        return;
+      }
       props.flash(t('projects.workspace.copied'));
     } catch (cause) { props.flash(t('projects.errors.generic', { message: String(cause) })); }
   };
@@ -915,6 +925,7 @@ function ProjectDetails(props: {
             onLaunch={props.onOpenAgent} notify={props.flash} />}
         </div>
       </section>
+      <ProjectTunnel key={`tunnel:${p.name}`} projectName={p.name} onCopy={copy} />
       {(showDev || p.kind === 'laravel') && <section className="project-detail-section" aria-label={t('projects.workspace.development')}>
         <h3>{t('projects.workspace.development')}</h3>
         {showDev && <div className="project-development-row">
@@ -954,6 +965,7 @@ function ProjectDetails(props: {
       <section className="project-detail-section" aria-label={t('projects.workspace.projectTools')}>
         <h3>{t('projects.workspace.projectTools')}</h3>
         <div className="project-tools-grid">
+          <RowButton onClick={props.onShowAppLogs} icon={<ScrollText className="w-4 h-4" />}>{t('projects.appLogs.title')}</RowButton>
           <RowButton onClick={props.onOpenDoctor} icon={<Stethoscope className="w-4 h-4" />}>{t('projects.doctor.button')}</RowButton>
           <RowButton onClick={props.onOpenConfig} icon={<FileCode className="w-4 h-4" />}>{t('projects.row.config')}</RowButton>
           <RowButton onClick={props.onOpenCron} icon={<Clock className="w-4 h-4" />}>{t('projects.row.history')}</RowButton>

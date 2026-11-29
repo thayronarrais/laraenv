@@ -639,6 +639,47 @@
     }
   },
   "projects": {
+    "appLogs": {
+      "title": "Application logs",
+      "search": "Search messages, context and stack traces",
+      "context": "Context",
+      "extra": "Extra data",
+      "level": "Level",
+      "allLevels": "All levels",
+      "pause": "Pause following",
+      "follow": "Follow latest",
+      "refresh": "Refresh logs",
+      "error": "Could not read application logs. Refresh to retry; any entries shown are from the last successful read.",
+      "truncated": "Showing a limited recent history. Older or oversized content may be omitted.",
+      "paused": "Following paused. Resume to see the latest entries.",
+      "entries": "Log entries",
+      "retry": "Use Refresh logs to try again.",
+      "loading": "Reading application logs…",
+      "missing": "No log files found yet.",
+      "directoryRequired": "Choose a log folder for this project.",
+      "wordpressDisabled": "Enable WP_DEBUG and WP_DEBUG_LOG in wp-config.php to read WordPress logs automatically.",
+      "wordpressUnknown": "Could not resolve the WordPress logging configuration. Choose the log folder manually.",
+      "file": "File",
+      "allFiles": "All files",
+      "clear": "Clear log",
+      "clearTitle": "Clear this log?",
+      "clearDescription": "All content in {{path}} will be permanently removed. Other files will be kept. New entries may appear while the application is running.",
+      "clearConfirm": "Empty this file",
+      "clearFailed": "Could not clear the selected log. Refresh and try again.",
+      "cancel": "Cancel",
+      "folder": "Log folder",
+      "folderLabel": "Folder relative to the project",
+      "folderHint": "Read .log files directly in this folder, for example var/log. Use a folder inside the project; subfolders are not scanned.",
+      "saveFolder": "Save folder",
+      "resetFolder": "Restore automatic detection",
+      "saveFailed": "Could not save the folder. Enter a folder inside the project and try again.",
+      "automatic": "Automatic detection",
+      "empty": "The log files are empty.",
+      "noMatches": "No entries match your filters.",
+      "raw": "Showing plain text; level filtering is unavailable.",
+      "stack": "Stack trace / details",
+      "sources": "Files"
+    },
     "title": "Projects",
     "workspace": {
       "subtitle": "Manage your local development projects.",
@@ -692,6 +733,7 @@
       "copyPath": "Copy project path",
       "copyDomain": "Copy project domain",
       "copied": "Copied",
+      "copyFailed": "Could not copy to the clipboard.",
       "sharedServices": "Shared services",
       "webAvailable": "Web server running",
       "webStopped": "Web server stopped",
@@ -771,6 +813,15 @@
       "kindInstalled": "{{kind}} {{version}} installed",
       "defaultTerminal": "default terminal: {{kind}}",
       "defaultEditor": "default editor: {{kind}}"
+    },
+    "tunnel": {
+      "title": "Public test link",
+      "description": "Create a temporary link with Cloudflare, without an account. Anyone with the link can access this project while the tunnel is running.",
+      "create": "Create public link",
+      "starting": "Connecting to Cloudflare…",
+      "publicLink": "Public project URL",
+      "copy": "Copy link",
+      "stop": "Stop tunnel"
     },
     "https": {
       "enable": "Enable HTTPS",
@@ -2527,6 +2578,11 @@
     }
   },
   "errors": {
+    "projectTunnel": {
+      "paused": "Resume this project before creating a public link.",
+      "originUnavailable": "Start the web server in LaraEnv and check that the project’s local address opens.",
+      "invalidHost": "The project’s local domain is invalid for sharing."
+    },
     "services": {
       "unknownService": "unknown service: {{name}}",
       "depFailed": "dep {{dep}}",

@@ -172,7 +172,13 @@ func (a *App) mcpSetProjectPaused(name string, paused bool) error {
 	}
 	var err error
 	if paused {
-		if err = a.StopDevServer(name); err == nil {
+		// The pause preference is already set. Retire any start that was
+		// resolving the previous route before taking its local server down.
+		_, err = a.StopProjectTunnel(name)
+		if err == nil {
+			err = a.StopDevServer(name)
+		}
+		if err == nil {
 			err = a.StopQueueWorker(name)
 		}
 		if err == nil {

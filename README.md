@@ -66,6 +66,7 @@ Use PowerShell, CMD, Git Bash or Cmder in terminal tabs and split panes. Detach 
 | --- | --- |
 | **Command Center** | Find actions, open projects and run commands with the palette or a configured global hotkey. |
 | **Local HTTPS** | Manage local certificates and use HTTPS across supported project runtimes. |
+| **Public test links** | Share a running project with a temporary Cloudflare URL, without an account. [Project guide](docs/projects-workspace.md#compartilhar-um-projeto-para-teste) |
 | **Site Doctor** | Inspect project configuration and review individual repairs with visible output. |
 | **SSH and deployments** | Manage hosts and keys, connect through saved hosts and apply deployment presets. |
 | **Cron and workers** | Run project schedules and Laravel queue processes; eligible tasks can use Windows Task Scheduler. |

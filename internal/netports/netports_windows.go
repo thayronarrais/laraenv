@@ -10,6 +10,7 @@ package netports
 
 import (
 	"fmt"
+	"net/netip"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -151,7 +152,7 @@ func parseTable(buf []byte, af int) []Listener {
 		out = append(out, Listener{
 			Port: ntohsPort(row.LocalPort),
 			PID:  row.OwningPID,
-			Addr: "::", // exact v6 address isn't needed for our loopback checks
+			Addr: netip.AddrFrom16(row.LocalAddr).String(),
 		})
 	}
 	return out

@@ -23,6 +23,11 @@ func (a *App) applyProjectSSL(name string, enabled bool) error {
 	defer a.projectRuntimeMu.Unlock()
 
 	previous := a.cfg.Get().Projects.SSL[name]
+	if previous != enabled {
+		if _, err := a.stopProjectTunnelLocked(name); err != nil {
+			return err
+		}
+	}
 	tld := a.projects.TLD()
 	if tld == "" {
 		tld = "test"
@@ -188,7 +193,7 @@ func (a *App) snapshotSSLWebServers() ([]sslWebServerSnapshot, error) {
 
 // Attribute listeners to the managed root and its workers. A different process
 // occupying :443 must never be accepted as a successful HTTPS restart.
-func (a *App) sslWebServerListeners() (map[string]map[int]bool, error) {
+func (a *App) managedWebServerProcesses() map[int]string {
 	var pids []int
 	names := map[int]string{}
 	for _, process := range a.services.TrackedPIDs() {
@@ -198,14 +203,22 @@ func (a *App) sslWebServerListeners() (map[string]map[int]bool, error) {
 			names[process.PID] = process.Name
 		}
 	}
-	owners := netports.TreeOwners(pids)
+	servers := map[int]string{}
+	for pid, root := range netports.TreeOwners(pids) {
+		servers[pid] = names[root]
+	}
+	return servers
+}
+
+func (a *App) sslWebServerListeners() (map[string]map[int]bool, error) {
+	servers := a.managedWebServerProcesses()
 	listeners, err := netports.Listeners()
 	if err != nil {
 		return nil, err
 	}
 	result := map[string]map[int]bool{}
 	for _, listener := range listeners {
-		name := names[owners[int(listener.PID)]]
+		name := servers[int(listener.PID)]
 		if name != "" {
 			if result[name] == nil {
 				result[name] = map[int]bool{}

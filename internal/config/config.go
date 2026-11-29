@@ -30,6 +30,7 @@ type Stack struct {
 
 // Projects holds the projects-related preferences.
 type Projects struct {
+	LogDirectories        map[string]string       `json:"logDirectories,omitempty"` // local project-relative log folders
 	Paused                map[string]bool         `json:"paused,omitempty"`
 	TLD                   string                  `json:"tld"`                     // e.g. "test"
 	Root                  string                  `json:"root"`                    // e.g. C:\laraenv\www
@@ -405,6 +406,7 @@ func (s *Store) Get() Config {
 	out.Stack.Enabled = maps.Clone(out.Stack.Enabled)
 	p := &out.Projects
 	p.Paused = maps.Clone(p.Paused)
+	p.LogDirectories = maps.Clone(p.LogDirectories)
 	p.PhpVersions = maps.Clone(p.PhpVersions)
 	p.NodeVersions = maps.Clone(p.NodeVersions)
 	p.SSL = maps.Clone(p.SSL)
@@ -514,6 +516,7 @@ func (s *Store) SetProjects(p Projects) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := s.data.Projects
+	p.LogDirectories = maps.Clone(p.LogDirectories)
 	p.SSHHosts = maps.Clone(p.SSHHosts)
 	for name, host := range p.SSHHosts {
 		_, locked := s.lockedPasswords[name]
