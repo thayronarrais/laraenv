@@ -77,7 +77,9 @@ func appActivityRun(t *testing.T, a *App, store *pkgagents.SessionStore) pkgagen
 	if a.agentActivity.server == nil || a.agentActivity.coordinator == nil {
 		t.Fatal("fixture activity owner did not start")
 	}
-	a.activityTerminalChanged("term-1", true)
+	if err := a.activityTerminalChanged("term-1", true); err != nil {
+		t.Fatalf("register fixture terminal: %v", err)
+	}
 	if live, err := a.agentActivity.registry.ResolveTerminal(a.agentActivity.identity.ID, "term-1"); err != nil || !live {
 		t.Fatalf("fixture terminal was not registered: live=%t err=%v", live, err)
 	}
@@ -243,7 +245,9 @@ func TestAgentActivityResetAllowsNewOrdinaryAdoption(t *testing.T) {
 		return pkgagents.ProjectLocation{ProjectName: "synthetic", ProjectPath: "C:/synthetic", Mode: pkgagents.LaunchCurrent}, true
 	})
 	a.startAgentActivity(context.Background())
-	a.activityTerminalChanged("term-9", true)
+	if err := a.activityTerminalChanged("term-9", true); err != nil {
+		t.Fatal(err)
+	}
 	old := a.agentActivity.coordinator
 	if _, err := a.ResetAgentMetadata(); err != nil {
 		t.Fatal(err)
@@ -356,7 +360,9 @@ func TestAgentActivityReservedAdoptionReplaysEarlyChild(t *testing.T) {
 		return pkgagents.ProjectLocation{ProjectName: "synthetic", ProjectPath: "C:/synthetic", Mode: pkgagents.LaunchCurrent}, true
 	})
 	a.startAgentActivity(context.Background())
-	a.activityTerminalChanged("term-9", true)
+	if err := a.activityTerminalChanged("term-9", true); err != nil {
+		t.Fatal(err)
+	}
 	receipt := time.Now().UTC().Add(-time.Second)
 	activityDir, _ := a.agentActivity.registry.QueueDir(a.agentActivity.identity.ID, "activity")
 	sessionDir, _ := a.agentActivity.registry.QueueDir(a.agentActivity.identity.ID, "session")
@@ -407,7 +413,9 @@ func TestAgentActivityResetCannotBeRepopulatedByBlockedAdoption(t *testing.T) {
 		return pkgagents.ProjectLocation{ProjectName: "synthetic", ProjectPath: "C:/synthetic", Mode: pkgagents.LaunchCurrent}, true
 	})
 	a.startAgentActivity(context.Background())
-	a.activityTerminalChanged("term-9", true)
+	if err := a.activityTerminalChanged("term-9", true); err != nil {
+		t.Fatal(err)
+	}
 	observed := make(chan struct{})
 	go func() {
 		defer close(observed)

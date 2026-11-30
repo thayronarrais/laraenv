@@ -2,7 +2,11 @@
 
 package atomicfile
 
-import "golang.org/x/sys/windows"
+import (
+	"time"
+
+	"golang.org/x/sys/windows"
+)
 
 func replace(source, target string) error {
 	from, err := windows.UTF16PtrFromString(source)
@@ -13,5 +17,17 @@ func replace(source, target string) error {
 	if err != nil {
 		return err
 	}
-	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	// A short-lived reader of an existing destination can make MoveFileEx
+	// return either error. Keep the same fully written temporary file and
+	// preserve the native error if the destination stays locked.
+	for delay := 5 * time.Millisecond; ; delay *= 2 {
+		err = windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+		if err != windows.ERROR_ACCESS_DENIED && err != windows.ERROR_SHARING_VIOLATION {
+			return err
+		}
+		if delay > 80*time.Millisecond {
+			return err
+		}
+		time.Sleep(delay)
+	}
 }

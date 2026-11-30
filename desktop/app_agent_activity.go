@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"os/exec"
 	"sync"
 	"time"
@@ -57,7 +58,11 @@ func (a *App) initAgentActivity(root string) {
 	a.agentActivity = state
 	if a.terminals != nil {
 		a.terminals.SetOwnerID(identity.ID)
-		a.terminals.SetActivityTerminalObserver(a.activityTerminalChanged)
+		a.terminals.SetActivityTerminalObserver(func(id string, live bool) {
+			if err := a.activityTerminalChanged(id, live); err != nil {
+				log.Printf("agent activity: publish terminal %q (live=%t): %v", id, live, err)
+			}
+		})
 	}
 }
 func (a *App) foreignActivityRoot(session pkgagents.AgentSession) bool {
@@ -68,21 +73,22 @@ func (a *App) foreignActivityRoot(session pkgagents.AgentSession) bool {
 	binding, ok, err := state.registry.ResolveActiveBinding(session.ID)
 	return err == nil && ok && binding.OwnerID != state.identity.ID && binding.TerminalID == session.TerminalID && binding.Provider == session.AgentID
 }
-func (a *App) activityTerminalChanged(id string, live bool) {
+func (a *App) activityTerminalChanged(id string, live bool) error {
 	state := a.agentActivity
 	if state == nil {
-		return
+		return nil
 	}
 	state.mu.Lock()
+	defer state.mu.Unlock()
 	if live {
 		state.terminals[id] = true
 	} else {
 		delete(state.terminals, id)
 	}
 	if state.server != nil {
-		_ = state.registry.SetTerminal(state.identity.ID, id, live)
+		return state.registry.SetTerminal(state.identity.ID, id, live)
 	}
-	state.mu.Unlock()
+	return nil
 }
 func (a *App) startAgentActivity(ctx context.Context) {
 	state := a.agentActivity
@@ -108,7 +114,9 @@ func (a *App) startAgentActivity(ctx context.Context) {
 		return
 	}
 	for terminal := range state.terminals {
-		_ = state.registry.SetTerminal(state.identity.ID, terminal, true)
+		if err := state.registry.SetTerminal(state.identity.ID, terminal, true); err != nil {
+			log.Printf("agent activity: restore terminal %q: %v", terminal, err)
+		}
 	}
 	state.server, state.coordinator = server, coordinator
 	state.router = pkgagents.NewActivityRouter(state.identity.ID, coordinator, state.registry, state.emit)
