@@ -3,9 +3,12 @@
 package agents
 
 import (
-	"golang.org/x/sys/windows"
 	"os"
+	"path/filepath"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func activityProcessCreation(pid int) (time.Time, error) {
@@ -37,12 +40,42 @@ func lockActivityFile(f *os.File) error {
 func unlockActivityFile(f *os.File) {
 	_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &windows.Overlapped{})
 }
-func protectActivityDirectory(path string) error {
+func activityDirectorySecurity() (*windows.SECURITY_DESCRIPTOR, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	return windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+}
+
+// Secure a new root at creation, before any process can open registry.lock.
+// For an existing root, permission repairs belong inside the shared lock.
+func ensureActivityDirectory(path string) error {
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	sd, err := activityDirectorySecurity()
+	if err != nil {
+		return err
+	}
+	attrs := windows.SecurityAttributes{SecurityDescriptor: sd}
+	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	err = windows.CreateDirectory(name, &attrs)
+	if err == windows.ERROR_ALREADY_EXISTS {
+		return nil
+	}
+	return err
+}
+
+func protectActivityDirectory(path string) error {
+	sd, err := activityDirectorySecurity()
 	if err != nil {
 		return err
 	}

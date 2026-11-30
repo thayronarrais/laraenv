@@ -3,6 +3,7 @@ package agents
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,10 +88,7 @@ func (r *ActivityOwnerRegistry) locked(fn func() error) error {
 	if r.closed {
 		return ErrActivityOwnerUnavailable
 	}
-	if err := os.MkdirAll(r.root, 0700); err != nil {
-		return err
-	}
-	if err := protectActivityDirectory(r.root); err != nil {
+	if err := ensureActivityDirectory(r.root); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(filepath.Join(r.root, "registry.lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -99,9 +97,14 @@ func (r *ActivityOwnerRegistry) locked(fn func() error) error {
 	}
 	defer f.Close()
 	if err := lockActivityFile(f); err != nil {
-		return err
+		return fmt.Errorf("lock activity registry: %w", err)
 	}
 	defer unlockActivityFile(f)
+	// On Windows, setting the inheritable DACL opens existing children.
+	// Those opens must not overlap another registry's atomic replacement.
+	if err := protectActivityDirectory(r.root); err != nil {
+		return fmt.Errorf("protect activity directory: %w", err)
+	}
 	return fn()
 }
 
@@ -151,7 +154,10 @@ func writeActivityJSON(path string, v any) error {
 	return atomicfile.Write(path, data, 0600)
 }
 func (r *ActivityOwnerRegistry) writeBindings(id string, b activityOwnerBindings) error {
-	return writeActivityJSON(filepath.Join(r.ownerDir(id), "bindings.json"), b)
+	if err := writeActivityJSON(filepath.Join(r.ownerDir(id), "bindings.json"), b); err != nil {
+		return fmt.Errorf("write activity bindings: %w", err)
+	}
+	return nil
 }
 
 func (r *ActivityOwnerRegistry) records() ([]activityOwnerRecord, error) {

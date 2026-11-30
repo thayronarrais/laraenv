@@ -47,6 +47,14 @@ func activityProcessAlive(id ActivityOwnerIdentity) bool {
 	}
 	return true
 }
-func lockActivityFile(f *os.File) error          { return unix.Flock(int(f.Fd()), unix.LOCK_EX) }
-func unlockActivityFile(f *os.File)              { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN) }
-func protectActivityDirectory(path string) error { return os.Chmod(path, 0700) }
+func lockActivityFile(f *os.File) error { return unix.Flock(int(f.Fd()), unix.LOCK_EX) }
+func unlockActivityFile(f *os.File)     { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN) }
+func ensureActivityDirectory(path string) error {
+	if err := os.MkdirAll(path, 0700); err != nil {
+		return err
+	}
+	// chmod only touches the directory on Unix. Repair its mode before open.
+	return os.Chmod(path, 0700)
+}
+
+func protectActivityDirectory(path string) error { return nil }
