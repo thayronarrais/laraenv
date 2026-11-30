@@ -14,7 +14,7 @@ import {
   TerminalCopyMode,
 } from "../terminalPrefs";
 import { isEditingElsewhere, noteTerminalInput } from "./agents/terminalActivity";
-import { readTerminalClipboard, writeTerminalClipboard } from "./terminal/clipboard";
+import { decodeOsc52Copy, readTerminalClipboard, writeTerminalClipboard } from "./terminal/clipboard";
 
 export type TerminalErrorHandler = (operation: "copy" | "paste" | "input", error: unknown) => void;
 
@@ -91,6 +91,22 @@ export default function Term({
     };
     const onData = term.onData((data) => { void sendInput(data); });
 
+    const osc52 = term.parser.registerOscHandler(52, async (data) => {
+      // Local and SSH applications can request a copy from the active terminal.
+      // Consume queries without reading the system clipboard or replying to the PTY.
+      if (disposed || !focusRef.current.visible || !focusRef.current.focused ||
+          !document.hasFocus() || document.activeElement !== term.textarea) return true;
+      const text = decodeOsc52Copy(data);
+      if (text !== null) {
+        try {
+          await writeTerminalClipboard(text);
+        } catch (error) {
+          if (!disposed) onErrorRef.current?.("copy", error);
+        }
+      }
+      return true;
+    });
+
     const copy = async (clearSelection: boolean) => {
       const selection = term.getSelection();
       if (!selection) return;
@@ -157,17 +173,40 @@ export default function Term({
       return false;
     });
 
+    const ctxHost = ref.current!;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" && e.button === 0 && e.shiftKey &&
+          term.modes.mouseTrackingMode !== "none") {
+        // xterm 5.3 starts a local Shift-drag but sends its mouseup to the
+        // TUI, clearing the selection. Route subsequent events to the host:
+        // xterm's document-level selection listeners still finish the drag.
+        ctxHost.setPointerCapture(e.pointerId);
+      }
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      // In all-motion mode even a hover counts as PTY input and clears the
+      // highlight. Keep the local selection available for the copy shortcut.
+      if (e.buttons === 0 && term.modes.mouseTrackingMode === "any" && term.hasSelection()) {
+        e.stopPropagation();
+      }
+    };
     const onCtx = (e: MouseEvent) => {
-      if (modeRef.current !== "mouse") return;
+      const trackingMouse = term.modes.mouseTrackingMode !== "none";
+      const mouseClipboard = modeRef.current === "mouse";
+      if (!trackingMouse && !mouseClipboard) return;
       e.preventDefault();
       e.stopPropagation();
+      // xterm already reports an unmodified right button to the running TUI.
+      // Shift forces a local selection on Windows, which can be copied here.
+      if (trackingMouse && (!mouseClipboard || !e.shiftKey || !term.hasSelection())) return;
       term.focus();
       if (term.hasSelection()) void copy(true);
       else void paste();
     };
     // Capture before xterm moves/selects its helper textarea for a native menu.
-    ref.current!.addEventListener("contextmenu", onCtx, true);
-    const ctxHost = ref.current;
+    ctxHost.addEventListener("contextmenu", onCtx, true);
+    ctxHost.addEventListener("pointerdown", onPointerDown, true);
+    ctxHost.addEventListener("mousemove", onMouseMove, true);
 
     const onResize = () => {
       if (disposed || !openedRef.current || !focusRef.current.visible) return;
@@ -215,11 +254,14 @@ export default function Term({
       clearTimeout(resizeTimer);
       window.removeEventListener("resize", onResize);
       ro.disconnect();
+      osc52.dispose();
       onData.dispose();
       EventsOff(dataEvt);
       EventsOff(exitEvt);
       offModeChange();
-      ctxHost?.removeEventListener("contextmenu", onCtx, true);
+      ctxHost.removeEventListener("contextmenu", onCtx, true);
+      ctxHost.removeEventListener("pointerdown", onPointerDown, true);
+      ctxHost.removeEventListener("mousemove", onMouseMove, true);
       webgl?.dispose();
       term.dispose();
       termRef.current = null;

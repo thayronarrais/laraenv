@@ -52,6 +52,7 @@ vi.mock("../../../terminalPrefs", () => ({ getTerminalCopyMode: () => "keyboard"
 const terminals: Array<{ textarea: HTMLTextAreaElement }> = [];
 vi.mock("xterm", () => ({
   Terminal: class {
+    parser = { registerOscHandler: () => ({ dispose() {} }) };
     textarea = document.createElement("textarea");
     element: HTMLElement | undefined;
     cols = 80;

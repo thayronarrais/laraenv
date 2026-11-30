@@ -22,6 +22,7 @@ vi.mock("../../../wailsjs/go/main/App", () => ({
 }));
 vi.mock("xterm", () => ({
   Terminal: class {
+    parser = { registerOscHandler: () => ({ dispose() {} }) };
     onData() { return { dispose() {} }; }
     loadAddon() {}
     open() {}

@@ -2,6 +2,14 @@
 
 The terminal workspace combines running shells and agent sessions with a navigator and document editor. The navigator has **Agents**, **Files** and **Git** tabs. Use its collapse control to hide it, the main navigation control to switch to an icon rail, and **Editor** to show or hide the document area. Hidden panels release their space; running terminals remain mounted.
 
+## Copying terminal text
+
+In a local or SSH terminal, drag to select text and press **Ctrl+Shift+C** to copy it to Windows. When a full-screen application handles the mouse, hold **Shift** while dragging to select text directly in LaraEnv. **Ctrl+C** stays available to interrupt the running command.
+
+On **LaraEnv 0.5.9**, keep **Shift** and the left mouse button held after dragging, press **Ctrl+C**, then release the mouse. This copies the selection before the application receives the mouse release.
+
+Applications such as Claude Code can also send a copy request using OSC 52. The focused terminal accepts UTF-8 text up to 1 MiB. Clipboard reads initiated by a terminal application are ignored.
+
 ## Files and Markdown
 
 Choose a project or focus a terminal/agent session to select its effective checkout. Files lists directories before files, including when a large directory requires another page. Expand a directory or enter a relative path to open a document.

@@ -20,7 +20,15 @@ vi.mock("../../../wailsjs/go/main/App", () => ({
 // paste emits onData with the terminal's bracketed-paste and newline treatment.
 vi.mock("xterm", () => ({
   Terminal: class {
+    oscHandlers = new Map<number, (data: string) => boolean | Promise<boolean>>();
+    parser = {
+      registerOscHandler: (code: number, handler: (data: string) => boolean | Promise<boolean>) => {
+        this.oscHandlers.set(code, handler);
+        return { dispose: () => this.oscHandlers.delete(code) };
+      },
+    };
     selection = "";
+    modes = { mouseTrackingMode: "none" };
     textarea = document.createElement("textarea");
     cols = 80;
     rows = 24;
@@ -56,8 +64,10 @@ const term = () => bridge.instances[bridge.instances.length - 1];
 async function render(props: Partial<React.ComponentProps<typeof Terminal>> = {}) {
   await act(async () => { root.render(<Terminal id="pty-local" visible {...props} />); });
 }
-async function rightClick() {
-  await act(async () => { host.firstElementChild!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+async function rightClick(shiftKey = false) {
+  const event = new MouseEvent("contextmenu", { button: 2, shiftKey, bubbles: true, cancelable: true });
+  await act(async () => { term().textarea.dispatchEvent(event); });
+  return event;
 }
 function key(key: string, shiftKey = true) {
   return new KeyboardEvent("keydown", { key, ctrlKey: true, shiftKey, cancelable: true });
@@ -94,6 +104,77 @@ afterEach(async () => {
 });
 
 describe("terminal clipboard", () => {
+  it("copies OSC 52 text only while the pane has keyboard focus", async () => {
+    await render();
+    term().focus();
+    const handle = term().oscHandlers.get(52);
+    expect(handle).toBeTypeOf("function");
+    const text = "seleção 🪟\r\nlinha dois";
+    const data = Buffer.from(text, "utf8").toString("base64");
+    await handle(`c;${data}`);
+    expect(bridge.write).toHaveBeenCalledWith(text);
+    term().textarea.blur();
+    await handle(`;${data}`);
+    expect(bridge.write).toHaveBeenCalledTimes(1);
+    expect(bridge.read).not.toHaveBeenCalled();
+    expect(bridge.writePty).not.toHaveBeenCalled();
+  });
+  it("ignores OSC 52 reads, unsupported selections and invalid or oversized text", async () => {
+    await render(); term().focus();
+    const handle = term().oscHandlers.get(52);
+    expect(handle).toBeTypeOf("function");
+    for (const data of ["c;?", ";?", "p;aGk=", "x;aGk=", "c;", "missing", "c;**", "c;/w==", "c;YQBi", "c;" + "A".repeat(1_400_000)]) {
+      await handle(data);
+    }
+    expect(bridge.write).not.toHaveBeenCalled();
+    expect(bridge.read).not.toHaveBeenCalled();
+    expect(bridge.writePty).not.toHaveBeenCalled();
+  });
+  it("reports a failed OSC 52 copy through the same clipboard error handler", async () => {
+    bridge.write.mockRejectedValue(new Error("clipboard busy"));
+    const onError = vi.fn();
+    await render({ onError }); term().focus();
+    const handle = term().oscHandlers.get(52);
+    expect(handle).toBeTypeOf("function");
+    await handle("c;aGk=");
+    expect(onError).toHaveBeenCalledWith("copy", expect.anything());
+  });
+  it.each(["pty-local", "pty-ssh"])("leaves the right mouse button with the TUI on %s", async (id) => {
+    await render({ id });
+    term().modes.mouseTrackingMode = "vt200";
+    const mouseDown = vi.fn();
+    term().textarea.addEventListener("mousedown", mouseDown);
+    term().textarea.dispatchEvent(new MouseEvent("mousedown", { button: 2, bubbles: true }));
+    expect(mouseDown).toHaveBeenCalledOnce();
+    expect((await rightClick()).defaultPrevented).toBe(true);
+    term().selection = "local selection";
+    expect((await rightClick()).defaultPrevented).toBe(true);
+    expect(bridge.read).not.toHaveBeenCalled();
+    expect(bridge.write).not.toHaveBeenCalled();
+    expect(bridge.writePty).not.toHaveBeenCalled();
+    expect(term().selection).toBe("local selection");
+  });
+  it("copies an explicitly selected TUI region with Shift+right-click and leaves an empty selection alone", async () => {
+    await render();
+    term().modes.mouseTrackingMode = "drag";
+    term().selection = "synthetic TUI text";
+    expect((await rightClick(true)).defaultPrevented).toBe(true);
+    expect(bridge.write).toHaveBeenCalledExactlyOnceWith("synthetic TUI text");
+    expect(term().selection).toBe("");
+    expect((await rightClick(true)).defaultPrevented).toBe(true);
+    expect(bridge.read).not.toHaveBeenCalled();
+    expect(bridge.writePty).not.toHaveBeenCalled();
+  });
+  it("suppresses the native menu for a TUI right-click in keyboard mode", async () => {
+    setTerminalCopyMode("keyboard");
+    await render();
+    term().modes.mouseTrackingMode = "any";
+    expect((await rightClick()).defaultPrevented).toBe(true);
+    expect(bridge.read).not.toHaveBeenCalled();
+    expect(bridge.write).not.toHaveBeenCalled();
+    term().modes.mouseTrackingMode = "none";
+    expect((await rightClick()).defaultPrevented).toBe(false);
+  });
   it("copies a right-click selection through the native bridge when browser access fails", async () => {
     await render(); term().selection = "agent output";
     await rightClick();
