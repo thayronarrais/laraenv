@@ -6,8 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -87,8 +88,35 @@ func TestSnapshotHasOwnerAndSystemOnlyProtectedDACL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dacl := sd.String()
-	if strings.Count(dacl, "(A;") != 2 || !strings.Contains(dacl, ";;;SY)") || !strings.Contains(dacl, ";;;"+user.User.Sid.String()+")") {
-		t.Fatalf("unexpected snapshot access: %s", dacl)
+	acl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acl == nil || acl.AceCount != 2 {
+		t.Fatalf("expected exactly two snapshot grants: %s", sd.String())
+	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{system.String(), user.User.Sid.String()}
+	var got []string
+	// FILE_ALL_ACCESS in the Windows SDK includes all nine file-specific rights.
+	const fullAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, i, &ace); err != nil {
+			t.Fatal(err)
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != 0 || ace.Mask != fullAccess {
+			t.Fatalf("unexpected snapshot grant: %s", sd.String())
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		got = append(got, sid.String())
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("snapshot grants = %v, want %v", got, want)
 	}
 }
