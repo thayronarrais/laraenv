@@ -13,37 +13,39 @@ function labelFor(name: string): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-export default function ServiceLogsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function ServiceLogsModal({ open, initialService, onClose }: {
+  open: boolean; initialService?: string; onClose: () => void;
+}) {
   const t = useT();
   const [services, setServices] = useState<string[]>([]);
   const [statusMap, setStatusMap] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [lines, setLines] = useState<string[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
-  const selectedRef = useRef<string | null>(null);
-  selectedRef.current = selected;
-
-  // Load the service list + statuses, pick an initial selection.
-  const loadList = async () => {
-    const list: string[] = (await ListLoggedServices()) ?? [];
-    setServices(list);
-    const entries = await Promise.all(list.map(async (n) => [n, await ServiceStatus(n)] as const));
-    setStatusMap(Object.fromEntries(entries));
-    setSelected((cur) => cur && list.includes(cur) ? cur : (entries.find(([, s]) => s === "running")?.[0] ?? list[0] ?? null));
-  };
-
   useEffect(() => {
     if (!open) return;
-    loadList();
+    let revision = 0;
+    if (initialService) setSelected(initialService);
+    const loadList = async () => {
+      const request = ++revision;
+      const logged: string[] = (await ListLoggedServices()) ?? [];
+      // The persisted feed can name a service before it has logs in this session.
+      const list = initialService && !logged.includes(initialService) ? [initialService, ...logged] : logged;
+      const entries = await Promise.all(list.map(async (n) => [n, await ServiceStatus(n)] as const));
+      if (request !== revision) return;
+      setServices(list);
+      setStatusMap(Object.fromEntries(entries));
+      setSelected(cur => cur && list.includes(cur) ? cur : (entries.find(([, s]) => s === "running")?.[0] ?? list[0] ?? null));
+    };
+    void loadList();
     // EventsOn returns a canceler that removes ONLY this listener.
     // EventsOff("service:status") would nuke every listener for the event
     // app-wide (Dashboard cards, Projects, Downloads, PhpFpmStatus) — and
     // since pages are kept alive and never remount, they'd stay deaf until
     // app restart. That's exactly the "Stop all but cards stay RUNNING" bug.
     const off = EventsOn("service:status", () => loadList());
-    return () => off();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    return () => { ++revision; off(); };
+  }, [open, initialService]);
 
   // Poll the selected service's logs while the modal is open.
   useEffect(() => {

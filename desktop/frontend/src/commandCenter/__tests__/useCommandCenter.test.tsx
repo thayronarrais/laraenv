@@ -75,6 +75,45 @@ describe('command discovery after runtime changes', () => {
   });
 });
 
+describe("project workspace labels", () => {
+  it("refreshes the workspace name while keeping project actions and completions bound to the project", async () => {
+    api.ListProjects.mockResolvedValue([{ name: "shop", workspaceName: "Client A", url: "https://shop.test" }]);
+    const ctx = { ...context(), t: (key: string, vars?: Record<string, string | number>) => String(vars?.name ?? key) };
+    const { result } = renderHook(() => useCommandCenter(ctx));
+    const find = (action: string) => result.current.commands.find(c => c.id === `proj:${action}:shop`);
+    await waitFor(() => expect(find("term")?.label).toBe("shop · Client A"));
+    expect(find("term")).toMatchObject({ complete: "shop ", intent: { action: "openTerminal", project: "shop" } });
+    expect(find("browser")).toMatchObject({ label: "shop · Client A", hint: "https://shop.test" });
+    find("term")?.altRun?.();
+    expect(ctx.openTerminal).toHaveBeenCalledWith({ project: "shop" });
+
+    const projects = result.current.projects;
+    const changed = api.events.get("project:workspaces-changed")!;
+    act(() => changed({ groups: [{ id: "client", name: "Client A", collapsed: true }], assignments: { shop: "client" } }));
+    expect(result.current.projects).toBe(projects);
+    act(() => changed({ groups: [], assignments: {} }));
+    expect(find("term")?.label).toBe("shop");
+    expect(find("browser")?.hint).toBe("https://shop.test");
+    expect(api.ListProjects).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("project discovery during a workspace change", () => {
+  it("applies the newest assignment to an in-flight project list", async () => {
+    let finish!: (value: unknown) => void;
+    api.ListProjects.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { result } = renderHook(() => useCommandCenter(context() as CommandContext));
+    act(() => {
+      api.events.get("project:workspaces-changed")!({
+        groups: [{ id: "client", name: "Client B" }], assignments: { shop: "client" },
+      });
+    });
+    await act(async () => { finish([{ name: "shop", workspaceName: "Client A" }, { name: "blog" }]); });
+    expect(result.current.projects).toEqual([{ name: "shop", workspaceName: "Client B" }, { name: "blog" }]);
+    expect(api.ListProjects).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("command center open terminals", () => {
   it("puts every open terminal first without loading session history", async () => {
     const ctx = context();

@@ -95,7 +95,7 @@ it('opens Settings on General without mounting optional account requests', async
 });
 
 it('keeps the Dashboard quote embedded without a cloud request', async () => {
-  render(<Dashboard flash={vi.fn()} />);
+  render(<Dashboard flash={vi.fn()} active onNavigate={vi.fn()} />);
   await waitFor(() => expect(screen.getByText(/dashboard.hero.quoteFallbackText/)).toBeTruthy());
   expect(bridge.CloudRandomQuote).not.toHaveBeenCalled();
 });

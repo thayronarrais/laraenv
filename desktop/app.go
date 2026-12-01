@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -64,10 +65,14 @@ import (
 )
 
 type App struct {
+	dashboardHistory          *dashboardHistory
 	doctorMu                  sync.Mutex
 	doctorOperations          map[string]doctorOperation
 	doctorPendingCancellation map[string]time.Time
+	frameworkRuns             frameworkRunRegistry
 	projectRuntimeMu          sync.Mutex
+	projectWorkspaceMu        sync.Mutex // keeps workspace change events in the same order as persisted edits
+	frameworkPrefsMu          sync.Mutex // serializes preference edits with project deletion
 	projectRuntimeSnapshots   map[string]projectRuntimeSnapshot
 	projectRuntimeApplied     map[string]projectRuntimeSnapshot
 	mcpMu                     sync.Mutex
@@ -425,6 +430,10 @@ func NewApp() *App {
 	a.crons.SetRuntimePathResolver(a.cronRuntimePaths)
 	a.devsrv = devserver.NewManager(
 		func(event string, data ...any) {
+			if event == "devserver:failed" || event == "devserver:healed" {
+				a.recordDashboardActivity("worker-"+strings.TrimPrefix(event, "devserver:"), "projects", data[0].(string), "dev")
+				return
+			}
 			if event == "devserver:status" && len(data) > 0 {
 				if instanceID, ok := data[0].(string); ok {
 					if _, worktree := agentWorktreeSessionID(instanceID); worktree {
@@ -494,6 +503,10 @@ func NewApp() *App {
 	)
 	a.queue = queueworker.NewManager(
 		func(event string, data ...any) {
+			if event == "queueworker:failed" || event == "queueworker:healed" {
+				a.recordDashboardActivity("worker-"+strings.TrimPrefix(event, "queueworker:"), "projects", data[0].(string), "queue")
+				return
+			}
 			if a.ctx != nil {
 				wruntime.EventsEmit(a.ctx, event, data...)
 			}
@@ -550,6 +563,7 @@ func (a *App) SetTrayIcon(b []byte) { a.trayIcon = b }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.dashboardHistory = openDashboardHistory(filepath.Join(paths.StateRoot(), "dashboard-activity.json"), version.Version)
 	a.startAgentActivity(ctx)
 	go a.watchLanguage()
 	go func() {
@@ -776,10 +790,29 @@ func (a *App) startup(ctx context.Context) {
 	if exe, err := os.Executable(); err == nil {
 		a.crons.SetExePath(exe)
 	}
+	initialCrons := loadPersistedCrons(a.cfg)
+	failedCrons := make(map[string]bool)
+	for _, job := range initialCrons {
+		if job.LastStatus == "error" {
+			failedCrons[job.ID] = true
+		}
+	}
+	var cronActivityMu sync.Mutex
 	a.crons.SetEmit(func(j pkgcron.Job) {
+		if j.ProjectName != "" && (j.LastStatus == "error" || j.LastStatus == "ok") {
+			cronActivityMu.Lock()
+			if j.LastStatus == "error" && !failedCrons[j.ID] {
+				failedCrons[j.ID] = true
+				a.recordDashboardActivity("worker-failed", "projects", j.ProjectName, "cron")
+			} else if j.LastStatus == "ok" && failedCrons[j.ID] {
+				delete(failedCrons, j.ID)
+				a.recordDashboardActivity("worker-healed", "projects", j.ProjectName, "cron")
+			}
+			cronActivityMu.Unlock()
+		}
 		wruntime.EventsEmit(ctx, "cron:status", j)
 	})
-	a.crons.Start(loadPersistedCrons(a.cfg))
+	a.crons.Start(initialCrons)
 
 	// Backfill version markers for shared-folder installs that predate
 	// the marker file (so old installs aren't reported as missing).
@@ -856,8 +889,16 @@ func (a *App) startup(ctx context.Context) {
 		wruntime.EventsEmit(ctx, "service:error", e)
 	})
 
+	observedRunning := map[string]bool{}
 	go a.services.WatchStatus(ctx, func(name, status string) {
-		// WatchStatus invokes this callback under the service manager lock.
+		// Its first sample includes every stopped service on a fresh startup.
+		if status == "running" {
+			observedRunning[name] = true
+			a.recordDashboardActivity("service-started", "services", name, "")
+		} else if observedRunning[name] {
+			delete(observedRunning, name)
+			a.recordDashboardActivity("service-stopped", "services", name, "")
+		}
 		if status == "stopped" && (name == "nginx" || name == "apache" || name == "caddy") {
 			go a.stopTunnelsIfWebServerStopped()
 		}
@@ -902,6 +943,7 @@ func (a *App) startup(ctx context.Context) {
 	go func() {
 		_ = a.watcher.Run(ctx,
 			func(name string) {
+				a.recordDashboardActivity("project-created", "projects", name, "")
 				if err := a.applyVhostFor(name); err != nil {
 					wruntime.EventsEmit(ctx, "project:error", err.Error())
 				}
@@ -910,6 +952,9 @@ func (a *App) startup(ctx context.Context) {
 				a.projectRuntimeChanged(name)
 			},
 			func(name string) {
+				if err := errors.Join(a.forgetProjectWorkspace(name), a.clearFrameworkCommands(name)); err != nil {
+					wruntime.EventsEmit(ctx, "project:error", err.Error())
+				}
 				if err := a.removeVhostFor(name); err != nil {
 					wruntime.EventsEmit(ctx, "project:error", err.Error())
 					return
@@ -923,6 +968,7 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.frameworkRuns.close()
 	if a.tunnels != nil {
 		a.tunnels.Close()
 	}
@@ -1822,12 +1868,21 @@ func (a *App) applyVhost(name string, reloadWeb, ensureFpm bool) error {
 	return a.applyVhostContext(context.Background(), name, reloadWeb, ensureFpm)
 }
 
-func (a *App) applyVhostContext(ctx context.Context, name string, reloadWeb, ensureFpm bool) error {
+func (a *App) applyVhostContext(ctx context.Context, name string, reloadWeb, ensureFpm bool) (applyErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if a.cfg.Get().Projects.Paused[name] {
 		return a.removePausedVhosts(name, reloadWeb)
+	}
+	// Startup reconciles every project, including unchanged configurations.
+	// Only live regenerations belong in the activity feed.
+	if reloadWeb {
+		defer func() {
+			if applyErr == nil {
+				a.recordDashboardActivity("vhost-regenerated", "projects", name, "")
+			}
+		}()
 	}
 	root := a.projects.Root()
 	tld := a.projects.TLD()
@@ -2694,8 +2749,12 @@ func (a *App) SetServiceEnabled(name string, enabled bool) error {
 
 func (a *App) ListPhpVersions() ([]php.Version, error) { return a.php.List() }
 func (a *App) SetActivePhp(version string) error {
+	previous, _ := a.php.ActivePath()
 	if err := a.php.SetActive(version); err != nil {
 		return err
+	}
+	if filepath.Base(previous) != version {
+		a.recordDashboardActivity("php-switched", "php", version, "")
 	}
 	// New version installed/activated may add a new php-fpm service.
 	a.refreshPhpFpmServicesWithPrune(false)
@@ -2882,10 +2941,14 @@ func (a *App) NotifyLocalCAUntrusted(name string) error {
 // SetProjectPhp records a per-project PHP version override and rewrites the
 // vhost so subsequent requests hit the right FPM port.
 func (a *App) SetProjectPhp(name, version string) error {
+	previous := a.resolveProjectPhp(name)
 	if err := a.cfg.SetProjectPhp(name, version); err != nil {
 		return err
 	}
 	a.projectRuntimeChanged(name)
+	if current := a.resolveProjectPhp(name); current != "" && current != previous {
+		a.recordDashboardActivity("php-switched", "projects", name, current)
+	}
 	wruntime.EventsEmit(a.ctx, "project:php-changed", name, version)
 	return nil
 }
@@ -3383,6 +3446,11 @@ func (a *App) CreateProject(opts projects.CreateOptions) error {
 			return
 		}
 
+		// A newly created directory may reuse a previous project's name.
+		if err := a.cfg.SetProjectDatabaseManaged(opts.Name, false); err != nil {
+			emit(err.Error())
+		}
+
 		// Pin the project to the PHP it was scaffolded with. Laravel 12/13
 		// require PHP 8.2/8.3+, and composer installs the deps via
 		// --ignore-platform-reqs regardless of the active PHP. Without this
@@ -3419,6 +3487,11 @@ func (a *App) CreateProject(opts projects.CreateOptions) error {
 				phpExe = a.php.ExeFor(phpRuntime.Version)
 			}
 			projects.PostSetupLaravel(a.ctx, projects.PostSetupConfig{
+				OnDatabaseConfigured: func() {
+					if err := a.cfg.SetProjectDatabaseManaged(opts.Name, true); err != nil {
+						emit(err.Error())
+					}
+				},
 				ProjectsRoot: a.projects.Root(),
 				Database:     db,
 				MySQLBin:     paths.MySQLBin(),
@@ -3480,7 +3553,7 @@ func (a *App) DeleteProject(name string, dropDatabase bool) error {
 	if err := os.RemoveAll(target); err != nil {
 		return i18n.Wrapf(err, "errors.app.deleteFolderFailed", map[string]any{"target": target})
 	}
-	return nil
+	return errors.Join(a.cfg.SetProjectDatabaseManaged(name, false), a.forgetProjectWorkspace(name), a.clearFrameworkCommands(name))
 }
 
 func (a *App) OpenProjectFolder(name string) error {

@@ -575,6 +575,43 @@
     }
   },
   "dashboard": {
+    "health": {
+      "title": "系统健康状况",
+      "checking": "正在检查…",
+      "unavailable": "不可用",
+      "healthy": "正常",
+      "attention": "需要关注",
+      "problem": "存在问题",
+      "refresh": "重新检查",
+      "web": "Web 服务器",
+      "php": "PHP-FPM",
+      "hosts": "hosts 文件",
+      "watcher": "项目监视器",
+      "vcRuntime": "Visual C++ 运行库",
+      "ports": "端口 80 和 443",
+      "startService": "启动",
+      "repairHosts": "修复 hosts 文件",
+      "installRuntime": "获取运行库",
+      "openDownloads": "打开下载"
+    },
+    "activity": {
+      "title": "最近活动",
+      "empty": "暂无活动。",
+      "loadFailed": "无法加载最近活动。",
+      "refresh": "刷新活动",
+      "projectCreated": "已创建项目 {{target}}",
+      "vhostRegenerated": "已重新生成 {{target}} 的虚拟主机",
+      "serviceStarted": "已启动服务 {{target}}",
+      "serviceStopped": "已停止服务 {{target}}",
+      "workerFailed": "{{target}} 的{{worker}}发生故障",
+      "workerHealed": "{{target}} 的{{worker}}已恢复",
+      "queueWorker": "队列进程",
+      "cronWorker": "定时任务",
+      "devWorker": "开发服务器",
+      "phpGlobal": "全局 PHP 版本已切换到 {{target}}",
+      "phpProject": "{{target}} 的 PHP 版本已切换到 {{version}}",
+      "updateInstalled": "已安装 LaraEnv {{target}}"
+    },
     "services": {
       "title": "服务",
       "emptyPrefix": "尚未配置任何服务。点击",
@@ -639,6 +676,36 @@
     }
   },
   "projects": {
+    "env": {
+      "tab": "Env",
+      "overview": "概览",
+      "file": "环境变量文件",
+      "empty": "此项目中没有环境变量文件。",
+      "loading": "正在加载环境变量文件…",
+      "loadError": "无法加载环境变量文件。",
+      "retry": "重试",
+      "backup": "保存前备份",
+      "save": "保存",
+      "saved": "更改已保存。",
+      "restore": "恢复备份",
+      "backups": "备份",
+      "backupsUnavailable": "无法加载此文件的备份。",
+      "noBackups": "暂无备份。",
+      "restored": "已从备份恢复文件。",
+      "missing": "此文件中缺少的键",
+      "managed": "由 LaraEnv 管理的键",
+      "cancel": "取消",
+      "confirmRestore": "要用此备份替换当前文件吗？未保存的更改将会丢失。",
+      "discard": "放弃更改",
+      "discardChanges": "要放弃对此环境变量文件所做的未保存更改吗？",
+      "saveError": "无法保存文件。你所做的更改仍保留在编辑器中。",
+      "restoreError": "无法从备份恢复文件。",
+      "conflict": "磁盘上的文件已更改。你所做的更改仍保留在编辑器中。",
+      "reload": "从磁盘重新加载",
+      "dirty": "有未保存的更改",
+      "reviewDisk": "与磁盘文件比较",
+      "diskVersion": "磁盘上的当前版本"
+    },
     "appLogs": {
       "title": "应用日志",
       "search": "搜索消息、上下文和堆栈跟踪",
@@ -1216,6 +1283,51 @@
         "inspection_failed": "无法检查此项目。请重新运行检查。",
         "unknown": "请查看检查详情。"
       }
+    },
+    "groups": {
+      "all": "所有工作区",
+      "filter": "按工作区筛选",
+      "ungrouped": "未分组",
+      "create": "新建工作区",
+      "name": "工作区名称",
+      "rename": "重命名“{{name}}”",
+      "delete": "删除“{{name}}”",
+      "deleteMessage": "此工作区中的项目将移至“未分组”。",
+      "moveUp": "上移“{{name}}”",
+      "moveDown": "下移“{{name}}”",
+      "assign": "将 {{project}} 移至工作区"
+    },
+    "framework": {
+      "loading": "正在加载命令…",
+      "menu": "命令",
+      "menuFor": "{{project}} 的命令",
+      "run": "运行 {{label}}",
+      "pin": "固定 {{label}}",
+      "unpin": "取消固定 {{label}}",
+      "pinLimit": "已固定两条命令",
+      "add": "添加自定义命令",
+      "edit": "编辑 {{label}}",
+      "remove": "删除 {{label}}",
+      "label": "名称",
+      "command": "命令",
+      "output": "输出",
+      "confirmBeforeRun": "运行前确认",
+      "text": "显示输出",
+      "silent": "完成时通知",
+      "url": "显示链接",
+      "terminal": "打开终端",
+      "confirm": "在 {{project}} 中运行 {{label}}？",
+      "freshWarning": "这将删除所配置数据库中的所有表，然后运行迁移并重新填充数据。",
+      "completed": "{{label}} 已在 {{project}} 中完成。",
+      "failed": "{{label}} 在 {{project}} 中运行失败。{{error}}",
+      "running": "正在运行…",
+      "failure": "命令失败",
+      "done": "已完成",
+      "copyFailed": "无法复制链接。",
+      "copied": "已复制链接。",
+      "copy": "复制",
+      "open": "打开",
+      "noLinks": "标准输出中没有链接。"
     }
   },
   "deployments": {
@@ -2562,6 +2674,10 @@
     }
   },
   "errors": {
+    "projectWorkspaces": {
+      "duplicateName": "同名工作区已存在。",
+      "notFound": "此工作区已不存在。"
+    },
     "projectTunnel": {
       "paused": "请先恢复此项目，再创建公开链接。",
       "originUnavailable": "请在 LaraEnv 中启动 Web 服务器，并确认可以打开项目的本地地址。",
@@ -3028,6 +3144,17 @@
       "accountRequired": "云账号身份不可用，请先登录再导入",
       "profileChanged": "导入期间云配置已更改，未导入任何本地记录",
       "busy": "另一个部署操作正在运行"
+    },
+    "frameworkCommands": {
+      "notFound": "此命令已不适用于该项目。",
+      "invalid": "请输入名称、命令和有效的输出模式。",
+      "pinLimit": "每个项目最多可固定两条命令。",
+      "invalidRun": "无效的运行标识符。",
+      "busy": "此运行标识符正在使用中，或已达到并发命令数上限。",
+      "confirmation": "运行此破坏性命令前请先确认。",
+      "terminalMode": "请在项目终端中打开此命令。",
+      "unavailable": "所选命令在此项目中不可用。",
+      "exit": "命令已退出，退出码为 {{code}}。"
     }
   },
   "git": {

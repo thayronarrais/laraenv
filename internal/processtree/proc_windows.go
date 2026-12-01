@@ -1,6 +1,6 @@
 //go:build windows
 
-package sourcecontrol
+package processtree
 
 import (
 	"errors"
@@ -10,9 +10,10 @@ import (
 	"unsafe"
 )
 
-// Start suspended so Git cannot spawn a hook/transport before job assignment.
+// Start suspended so the command cannot spawn children before job assignment.
 // Closing the job also catches children whose direct parent has already exited.
-func runProcess(cmd *exec.Cmd) error {
+// Run executes a context-bound command and terminates its descendants on cancellation or completion.
+func Run(cmd *exec.Cmd) error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return err
@@ -23,7 +24,11 @@ func runProcess(cmd *exec.Cmd) error {
 	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		return err
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED
 	ready := make(chan struct{})
 	cmd.Cancel = func() error { <-ready; return windows.TerminateJobObject(job, 1) }
 	if err = cmd.Start(); err != nil {
@@ -71,5 +76,5 @@ func resumeProcess(pid uint32) error {
 		windows.CloseHandle(thread)
 		return err
 	}
-	return errors.New("Git primary thread could not be resumed")
+	return errors.New("primary process thread could not be resumed")
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RefreshCw, Server, Code2, Play, Square, Activity } from "lucide-react";
 // @ts-ignore
 import {
@@ -17,6 +17,7 @@ import ServiceCard from "../components/ServiceCard";
 import PhpFpmStatus from "../components/PhpFpmStatus";
 import logoUrl from "../../icon.png";
 import SystemMetrics from "../components/SystemMetrics";
+import { DashboardActivity, DashboardHealth, type DashboardDestination } from "../components/DashboardOverview";
 import { useT } from "../lib/i18n";
 
 type Status = "running" | "stopped" | "starting" | "stopping";
@@ -102,8 +103,11 @@ function StartStopAll({
   );
 }
 
-export default function Dashboard({ flash }: { flash: (m: string) => void }) {
+export default function Dashboard({ flash, active, onNavigate }: {
+  flash: (m: string) => void; active: boolean; onNavigate: DashboardDestination;
+}) {
   const t = useT();
+  const runtimes = useRef<HTMLDivElement>(null);
   const SERVICE_TOOLTIPS: Record<string, string> = {
     nginx: t("dashboard.serviceTooltips.webServer"),
     apache: t("dashboard.serviceTooltips.webServer"),
@@ -215,9 +219,14 @@ export default function Dashboard({ flash }: { flash: (m: string) => void }) {
   };
 
   return (
-    <div className="grid grid-cols-12 gap-3 h-full min-h-0">
-      {/* LEFT column: Services + Shortcuts (under) */}
-      <div className="col-span-7 flex flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <header className="flex items-center justify-between gap-2 px-1">
+        <h1 className="text-lg font-semibold">{t("sidebar.nav.dashboard")}</h1>
+        {active && <DashboardHealth flash={flash} navigate={onNavigate} />}
+      </header>
+      <div className="grid min-h-0 flex-1 grid-cols-12 content-start gap-3 overflow-y-auto md:content-stretch">
+      {/* Services and recent activity */}
+      <div className="col-span-12 flex min-w-0 flex-col gap-3 md:col-span-7 md:min-h-0">
         <GlassCard title={t("dashboard.services.title")} icon={<Server className="w-4 h-4" />}>
           <div className="flex flex-col gap-3">
             <div className="grid grid-cols-3 gap-2">
@@ -271,6 +280,11 @@ export default function Dashboard({ flash }: { flash: (m: string) => void }) {
           </div>
         </GlassCard>
 
+        {active && <DashboardActivity navigate={(page, target) => {
+          if (page === "php") runtimes.current?.focus();
+          else onNavigate(page, target);
+        }} />}
+
         {/* Brand hero — fills the remaining vertical space on the left. */}
         <div className="glass-strong flex-1 min-h-0 rounded-2xl p-6 flex flex-col items-center justify-center text-center gap-4 relative overflow-hidden">
           <div
@@ -305,13 +319,14 @@ export default function Dashboard({ flash }: { flash: (m: string) => void }) {
       </div>
 
       {/* RIGHT column: System Metrics + PHP Version + PHP-FPM */}
-      <div className="col-span-5 flex flex-col gap-3">
+      <div className="col-span-12 flex min-w-0 flex-col gap-3 md:col-span-5">
         <GlassCard title={t("dashboard.system.title")} icon={<Activity className="w-4 h-4" />}>
           <SystemMetrics />
         </GlassCard>
 
         <GlassCard title={t("dashboard.runtimes.title")} icon={<Code2 className="w-4 h-4" />}>
-          <div className="flex flex-col gap-1.5">
+          <div ref={runtimes} tabIndex={-1} role="region" aria-label={t("dashboard.runtimes.title")}
+            className="flex flex-col gap-1.5 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent2">
             <div className="flex items-center gap-2">
               <span className="text-[10px] uppercase tracking-wider opacity-60 w-10 shrink-0">PHP</span>
               {phpVersions.length === 0 ? (
@@ -373,6 +388,7 @@ export default function Dashboard({ flash }: { flash: (m: string) => void }) {
         </GlassCard>
       </div>
 
+      </div>
       <BootstrapStackModal
         open={bootstrapOpen}
         onClose={() => {

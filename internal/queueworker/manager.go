@@ -36,10 +36,11 @@ type LogLine struct {
 }
 
 type process struct {
-	cmd  *exec.Cmd
-	logs []string
-	mu   sync.Mutex
-	args []string
+	stopRequested bool // guarded by the manager mutex
+	cmd           *exec.Cmd
+	logs          []string
+	mu            sync.Mutex
+	args          []string
 }
 
 func (p *process) push(line string) {
@@ -61,7 +62,8 @@ func (p *process) snapshot() []string {
 
 // Manager owns the running workers per project.
 type Manager struct {
-	startMu        sync.Mutex // serializes lifecycle changes through process registration
+	failed         map[string]bool // instances awaiting a successful restart
+	startMu        sync.Mutex      // serializes lifecycle changes through process registration
 	mu             sync.Mutex
 	procs          map[string]*process
 	emit           func(event string, data ...any) // wruntime.EventsEmit
@@ -83,6 +85,7 @@ func NewManager(
 ) *Manager {
 	return &Manager{
 		procs:  map[string]*process{},
+		failed: map[string]bool{},
 		emit:   emit,
 		phpExe: phpExe,
 	}
@@ -144,9 +147,14 @@ func (m *Manager) Start(projectName, projectPath string, extraArgs []string) (in
 	p := &process{cmd: cmd, args: append([]string(nil), extraArgs...)}
 	m.mu.Lock()
 	m.procs[projectName] = p
+	healed := m.failed[projectName]
+	delete(m.failed, projectName)
 	m.mu.Unlock()
 	unlock()
 	if m.emit != nil {
+		if healed {
+			m.emit("queueworker:healed", projectName)
+		}
 		m.emit("queueworker:status", projectName)
 	}
 
@@ -164,7 +172,16 @@ func (m *Manager) Start(projectName, projectPath string, extraArgs []string) (in
 	go pump(stdout)
 	go pump(stderr)
 	go func() {
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
+		m.mu.Lock()
+		failed := waitErr != nil && !p.stopRequested && m.procs[projectName] == p
+		if failed {
+			m.failed[projectName] = true
+		}
+		m.mu.Unlock()
+		if failed && m.emit != nil {
+			m.emit("queueworker:failed", projectName)
+		}
 		m.mu.Lock()
 		if m.procs[projectName] == p {
 			delete(m.procs, projectName)
@@ -184,6 +201,9 @@ func (m *Manager) Stop(projectName string) error {
 	defer m.startMu.Unlock()
 	m.mu.Lock()
 	p, ok := m.procs[projectName]
+	if ok {
+		p.stopRequested = true
+	}
 	m.mu.Unlock()
 	if !ok || p.cmd == nil || p.cmd.Process == nil {
 		return nil
@@ -192,6 +212,9 @@ func (m *Manager) Stop(projectName string) error {
 	cmd := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid))
 	hideWindow(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
+		m.mu.Lock()
+		p.stopRequested = false
+		m.mu.Unlock()
 		return i18n.Wrapf(err, "errors.queueworker.taskkillFailed", map[string]any{"output": strings.TrimSpace(string(out))})
 	}
 	return nil

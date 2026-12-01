@@ -1,0 +1,44 @@
+.project-env {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 14px;
+  color: var(--c-text);
+  font-size: 12px;
+}
+.project-env-toolbar, .project-env-actions, .project-env-notice, .project-env-backups li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.project-env-toolbar { justify-content: space-between; }
+.project-env label { display: inline-flex; align-items: center; gap: 7px; color: var(--projects-secondary); }
+.project-env button, .project-env select {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--projects-control-border);
+  border-radius: 5px;
+  background: var(--projects-surface-raised);
+  color: var(--c-text);
+  font: inherit;
+}
+.project-env button:enabled:hover { background: var(--projects-surface-hover); }
+.project-env button:disabled { opacity: .5; cursor: not-allowed; }
+.project-env select { max-width: 100%; }
+.project-env-editor {
+  height: clamp(200px, 36vh, 460px);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--projects-control-border);
+  border-radius: 5px;
+}
+.project-env-actions { justify-content: flex-end; }
+.project-env h4 { margin: 0; font-size: 12px; font-weight: 600; }
+.project-env p { margin: 0; }
+.project-env-dirty, .project-env-backups p { color: var(--projects-muted); }
+.project-env-keys { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.project-env-keys code { color: var(--projects-secondary); overflow-wrap: anywhere; }
+.project-env-backups, .project-env-disk { display: grid; justify-items: start; gap: 6px; }
+.project-env-backups ul { display: grid; gap: 5px; padding: 0; margin: 0; list-style: none; }
+.project-env-disk pre { max-height: 180px; width: 100%; margin: 0; overflow: auto; }

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { computeLauncher, type LauncherData } from "../launcher";
 
 const data = (): LauncherData => ({
-  projects: ["demo-shop", "acme"],
+  projects: [{ name: "demo-shop", workspaceName: "Client A" }, { name: "acme" }],
   sshHosts: [],
   agentProviders: [
     { id: "claude", label: "Claude Code" },
@@ -25,9 +25,22 @@ describe("command launcher agents", () => {
     const launcher = data();
     const state = computeLauncher("demo-shop codex", launcher);
     expect(state.mode).toBe("exclusive");
-    expect(state.rows[0]).toMatchObject({ kind: "execute", label: "demo-shop + Codex", intent: { action: "launchAgent", project: "demo-shop", agentId: "codex" } });
+    expect(state.rows[0]).toMatchObject({ kind: "execute", label: "demo-shop · Client A + Codex", intent: { action: "launchAgent", project: "demo-shop", agentId: "codex" } });
     if (state.rows[0].kind === "execute") state.rows[0].run();
     expect(launcher.launchAgent).toHaveBeenCalledWith("demo-shop", "codex", "Codex");
+  });
+
+  it("uses the configured action for exact commands and keeps unrelated shell input runnable", () => {
+    const launcher = data();
+    const run = vi.fn();
+    const intent = { action: "frameworkCommand" as const, project: "acme", commandId: "laravel:migrate:fresh" };
+    launcher.framework = [{ id: "similar", label: "migrate:fresh --seed --force", hint: "php artisan migrate:fresh --seed --force", group: "acme", intent: { ...intent, commandId: "custom:other" }, run: vi.fn() }, { id: "fresh", label: "migrate:fresh --seed", hint: "php artisan migrate:fresh --seed", group: "acme", intent, run }];
+    const full = computeLauncher("acme php artisan migrate:fresh --seed", launcher);
+    expect(full.rows[0]).toMatchObject({ kind: "execute", intent });
+    if (full.rows[0].kind === "execute") full.rows[0].run();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(computeLauncher("demo-shop ", launcher).rows.some(row => row.key === "fresh")).toBe(false);
+    expect(computeLauncher("acme echo hello", launcher).rows[0]).toMatchObject({ key: "run" });
   });
 
   it("suggests providers from a partial provider name", () => {

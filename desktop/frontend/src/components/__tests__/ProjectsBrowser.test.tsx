@@ -4,8 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import ProjectsBrowser, { type ProjectBrowserItem } from '../ProjectsBrowser';
 import { I18nProvider } from '../../lib/i18n';
+import { DialogProvider } from '../dialogs/DialogProvider';
 
-vi.mock('../../../wailsjs/go/main/App', () => ({ GetLanguage: async () => 'en', SetLanguage: async () => {} }));
+const workspaceAPI = vi.hoisted(() => ({
+  GetProjectWorkspaces: vi.fn(), CreateProjectWorkspace: vi.fn(), RenameProjectWorkspace: vi.fn(),
+  DeleteProjectWorkspace: vi.fn(), SetProjectWorkspaceCollapsed: vi.fn(),
+  MoveProjectWorkspace: vi.fn(), AssignProjectWorkspace: vi.fn(),
+}));
+vi.mock('../../../wailsjs/go/main/App', () => ({ GetLanguage: async () => 'en', SetLanguage: async () => {}, ...workspaceAPI }));
 vi.mock('../../../wailsjs/runtime', () => ({ EventsOn: () => () => {} }));
 
 const project = (name: string, overrides: Partial<ProjectBrowserItem> = {}): ProjectBrowserItem => ({
@@ -24,16 +30,141 @@ function Harness({ projects, initialTag = '__all__', initialSelection = null, on
   return <ProjectsBrowser projects={projects} selectedName={selection} onSelect={name => { onSelect(name); setSelection(name); }}
     tagFilter={tag} onTagFilterChange={setTag} onOpenEditor={onOpenEditor} onOpenURL={onOpenURL} onOpenTerminal={() => {}} onOpenFolder={() => {}} defaultPhp="8.4" defaultNode="24" />;
 }
-const mount = (projects: ProjectBrowserItem[], options: Options = {}) => render(<I18nProvider><Harness projects={projects} {...options} /></I18nProvider>);
+const mount = (projects: ProjectBrowserItem[], options: Options = {}) => render(<I18nProvider><DialogProvider><Harness projects={projects} {...options} /></DialogProvider></I18nProvider>);
 const selections = () => screen.queryAllByRole('button', { name: /^Select project / });
 const names = () => selections().map(button => button.textContent);
 const search = (value: string) => fireEvent.change(screen.getByRole('textbox', { name: 'Search projects' }), { target: { value } });
 const openTags = () => fireEvent.click(screen.getByRole('button', { name: 'Filter by client tag' }));
 
-beforeEach(() => localStorage.clear());
+const emptyWorkspaces = { groups: [], assignments: {}, ungroupedCollapsed: false };
+beforeEach(() => {
+  localStorage.clear();
+  Object.values(workspaceAPI).forEach(mock => mock.mockReset());
+  workspaceAPI.GetProjectWorkspaces.mockResolvedValue(emptyWorkspaces);
+});
 afterEach(cleanup);
 
 describe('Projects browser', () => {
+  const client = { id: 'a', name: 'Client A', collapsed: false };
+  const personal = { id: 'b', name: 'Personal', collapsed: false };
+  const groupState = { groups: [client, personal], assignments: { beta: client.id, alpha: personal.id }, ungroupedCollapsed: false };
+
+  it('groups rows in workspace order and combines the workspace, search and tag filters', async () => {
+    workspaceAPI.GetProjectWorkspaces.mockResolvedValue(groupState);
+    mount([project('alpha', { tags: ['Review'] }), project('beta', { tags: ['Review'] }), project('other')]);
+    const filter = await screen.findByRole('combobox', { name: 'Filter by workspace' });
+    expect(names()).toEqual(['beta', 'alpha', 'other']);
+    fireEvent.change(filter, { target: { value: client.id } });
+    search('be');
+    openTags();
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by tag Review 2' }));
+    expect(names()).toEqual(['beta']);
+    search('other');
+    expect(names()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(names()).toEqual(['beta', 'alpha', 'other']);
+  });
+
+  it('loads collapsed state and expands a section from the persisted snapshot', async () => {
+    workspaceAPI.GetProjectWorkspaces.mockResolvedValue({ ...groupState, groups: [{ ...client, collapsed: true }, personal] });
+    workspaceAPI.SetProjectWorkspaceCollapsed.mockResolvedValue(groupState);
+    mount([project('alpha'), project('beta')]);
+    const toggle = await screen.findByRole('button', { name: client.name });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(names()).toEqual(['alpha']);
+    fireEvent.click(toggle);
+    await screen.findByRole('button', { name: 'Select project beta' });
+    expect(workspaceAPI.SetProjectWorkspaceCollapsed).toHaveBeenCalledWith(client.id, false);
+  });
+
+  it('paginates across group boundaries, resets the workspace filter to page one and keeps empty drop targets', async () => {
+    const projects = many(14);
+    workspaceAPI.GetProjectWorkspaces.mockResolvedValue({
+      groups: [client, personal], ungroupedCollapsed: false,
+      assignments: Object.fromEntries(projects.slice(0, 12).map(project => [project.name, client.id])),
+    });
+    mount(projects);
+    const filter = await screen.findByRole('combobox', { name: 'Filter by workspace' });
+    expect(names()).toHaveLength(10);
+    expect(screen.getByRole('button', { name: personal.name })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ungrouped' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(names()).toEqual(['site-11', 'site-12', 'site-13', 'site-14']);
+    fireEvent.change(filter, { target: { value: client.id } });
+    expect(names()[0]).toBe('site-1');
+    expect(screen.getByText('Showing 1–10 of 12 projects')).toBeTruthy();
+  });
+
+  it('assigns to an empty workspace by dropping and moves back using the row selector', async () => {
+    const moved = { ...groupState, assignments: { alpha: client.id } };
+    workspaceAPI.GetProjectWorkspaces.mockResolvedValue({ ...groupState, assignments: {} });
+    workspaceAPI.AssignProjectWorkspace.mockResolvedValueOnce(moved).mockResolvedValueOnce({ ...groupState, assignments: {} });
+    mount([project('alpha')]);
+    const target = await screen.findByRole('button', { name: client.name });
+    const transfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+    const row = screen.getByRole('button', { name: 'Select project alpha' }).closest('tr')!;
+    fireEvent.dragStart(row, { dataTransfer: transfer });
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+    fireEvent.drop(target, { dataTransfer: transfer });
+    await waitFor(() => expect(within(target.closest('tbody')!).getByRole('button', { name: 'Select project alpha' })).toBeTruthy());
+    const select = screen.getByRole('combobox', { name: 'Move alpha to workspace' });
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(within(screen.getByRole('button', { name: 'Ungrouped' }).closest('tbody')!).getByRole('button', { name: 'Select project alpha' })).toBeTruthy());
+    expect(workspaceAPI.AssignProjectWorkspace.mock.calls).toEqual([['alpha', client.id], ['alpha', '']]);
+  });
+
+  it('reorders headers by drag and with the move button', async () => {
+    workspaceAPI.GetProjectWorkspaces.mockResolvedValue(groupState);
+    workspaceAPI.MoveProjectWorkspace.mockResolvedValueOnce({ ...groupState, groups: [personal, client] }).mockResolvedValueOnce(groupState);
+    mount([project('alpha'), project('beta')]);
+    const target = await screen.findByRole('button', { name: client.name });
+    const transfer = { setData: vi.fn(), effectAllowed: '' };
+    fireEvent.dragStart(screen.getByRole('button', { name: personal.name }).closest('tr')!, { dataTransfer: transfer });
+    fireEvent.drop(target, { dataTransfer: transfer });
+    await waitFor(() => expect(names()).toEqual(['alpha', 'beta']));
+    fireEvent.click(screen.getByRole('button', { name: 'Move Personal down' }));
+    await waitFor(() => expect(names()).toEqual(['beta', 'alpha']));
+    expect(workspaceAPI.MoveProjectWorkspace.mock.calls).toEqual([[personal.id, client.id], [personal.id, '']]);
+  });
+
+  it('creates, renames and deletes a workspace while keeping the project listed', async () => {
+    workspaceAPI.CreateProjectWorkspace.mockResolvedValue({ ...emptyWorkspaces, groups: [client] });
+    workspaceAPI.AssignProjectWorkspace.mockResolvedValue({ ...emptyWorkspaces, groups: [client], assignments: { alpha: client.id } });
+    workspaceAPI.RenameProjectWorkspace.mockResolvedValue({ ...emptyWorkspaces, groups: [{ ...client, name: 'Review' }], assignments: { alpha: client.id } });
+    workspaceAPI.DeleteProjectWorkspace.mockResolvedValue(emptyWorkspaces);
+    mount([project('alpha')]);
+    const create = screen.getByRole('button', { name: 'New workspace' });
+    await waitFor(() => expect(create.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(create);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Workspace name' }), { target: { value: client.name } });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }));
+    const select = await screen.findByRole('combobox', { name: 'Move alpha to workspace' });
+    fireEvent.change(select, { target: { value: client.id } });
+    await waitFor(() => expect((screen.getByRole('combobox', { name: 'Move alpha to workspace' }) as HTMLSelectElement).value).toBe(client.id));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Client A' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Workspace name' }), { target: { value: 'Review' } });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Review' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /delete/i }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Review' })).toBeNull());
+    expect(names()).toEqual(['alpha']);
+    expect(workspaceAPI.CreateProjectWorkspace).toHaveBeenCalledWith(client.name);
+    expect(workspaceAPI.RenameProjectWorkspace).toHaveBeenCalledWith(client.id, 'Review');
+    expect(workspaceAPI.DeleteProjectWorkspace).toHaveBeenCalledWith(client.id);
+  });
+
+  it('keeps selection and group when assignment fails', async () => {
+    workspaceAPI.GetProjectWorkspaces.mockResolvedValue(groupState);
+    workspaceAPI.AssignProjectWorkspace.mockRejectedValue(new Error('Disk full'));
+    mount([project('alpha')]);
+    const select = await screen.findByRole('combobox', { name: 'Move alpha to workspace' });
+    fireEvent.click(screen.getByRole('button', { name: 'Select project alpha' }));
+    fireEvent.change(select, { target: { value: '' } });
+    expect((await screen.findByRole('alert')).textContent).toContain('Disk full');
+    expect((select as HTMLSelectElement).value).toBe(personal.id);
+    expect(screen.getByRole('button', { name: 'Select project alpha' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('lets a user hide shortcuts and restore the defaults without launching a project', async () => {
     const onSelect = vi.fn();
     mount([project('alpha')], { onSelect });
@@ -42,6 +173,7 @@ describe('Projects browser', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Shortcut 2' }), { target: { value: 'none' } });
     expect(screen.queryByRole('button', { name: 'Open alpha in editor' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open alpha in browser' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Commands for alpha' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Restore defaults' }));
     expect(screen.getByRole('button', { name: 'Open alpha in editor' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open alpha in browser' })).toBeTruthy();
@@ -199,7 +331,7 @@ describe('Projects browser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     fireEvent.click(screen.getByRole('button', { name: 'Select project site-25' }));
     onSelect.mockClear();
-    view.rerender(<I18nProvider><Harness projects={many(11)} {...options} /></I18nProvider>);
+    view.rerender(<I18nProvider><DialogProvider><Harness projects={many(11)} {...options} /></DialogProvider></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Page 2 of 2')).toBeTruthy());
     expect(names()).toEqual(['site-11']);
     expect(onSelect).toHaveBeenCalledTimes(1);

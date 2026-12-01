@@ -575,6 +575,43 @@
     }
   },
   "dashboard": {
+    "health": {
+      "title": "System health",
+      "checking": "Checking…",
+      "unavailable": "Unavailable",
+      "healthy": "Healthy",
+      "attention": "Attention",
+      "problem": "Problem",
+      "refresh": "Refresh health",
+      "web": "Web server",
+      "php": "PHP-FPM",
+      "hosts": "Hosts file",
+      "watcher": "Project watcher",
+      "vcRuntime": "Visual C++ runtime",
+      "ports": "Ports 80 and 443",
+      "startService": "Start",
+      "repairHosts": "Repair hosts",
+      "installRuntime": "Get runtime",
+      "openDownloads": "Open downloads"
+    },
+    "activity": {
+      "title": "Recent activity",
+      "empty": "No activity yet.",
+      "loadFailed": "Could not load recent activity.",
+      "refresh": "Refresh activity",
+      "projectCreated": "Created {{target}}",
+      "vhostRegenerated": "Regenerated the virtual host for {{target}}",
+      "serviceStarted": "Started {{target}}",
+      "serviceStopped": "Stopped {{target}}",
+      "workerFailed": "{{worker}} failed for {{target}}",
+      "workerHealed": "{{worker}} recovered for {{target}}",
+      "queueWorker": "Queue worker",
+      "cronWorker": "Cron job",
+      "devWorker": "Dev server",
+      "phpGlobal": "Switched global PHP to {{target}}",
+      "phpProject": "Switched {{target}} to PHP {{version}}",
+      "updateInstalled": "Installed LaraEnv {{target}}"
+    },
     "services": {
       "title": "Services",
       "emptyPrefix": "Nothing set up yet. Click",
@@ -639,6 +676,36 @@
     }
   },
   "projects": {
+    "env": {
+      "tab": "Env",
+      "overview": "Overview",
+      "file": "Environment file",
+      "empty": "No environment files in this project.",
+      "loading": "Loading environment files…",
+      "loadError": "Could not load the environment file.",
+      "retry": "Try again",
+      "backup": "Back up before saving",
+      "save": "Save",
+      "saved": "Changes saved.",
+      "restore": "Restore backup",
+      "backups": "Backups",
+      "backupsUnavailable": "Could not load the backups for this file.",
+      "noBackups": "No backups yet.",
+      "restored": "Backup restored.",
+      "missing": "Keys missing from this file",
+      "managed": "Keys managed by LaraEnv",
+      "cancel": "Cancel",
+      "confirmRestore": "Replace the current file with this backup? Unsaved edits will be discarded.",
+      "discard": "Discard changes",
+      "discardChanges": "Discard unsaved changes to this environment file?",
+      "saveError": "Could not save your changes. Your edits are still open.",
+      "restoreError": "Could not restore the backup.",
+      "conflict": "The file changed on disk. Your edits are still open.",
+      "reload": "Reload from disk",
+      "dirty": "Unsaved changes",
+      "reviewDisk": "Compare with disk",
+      "diskVersion": "Current version on disk"
+    },
     "appLogs": {
       "title": "Application logs",
       "search": "Search messages, context and stack traces",
@@ -1222,6 +1289,51 @@
         "inspection_failed": "The project could not be inspected. Run the checks again.",
         "unknown": "Review the check details."
       }
+    },
+    "groups": {
+      "all": "All workspaces",
+      "filter": "Filter by workspace",
+      "ungrouped": "Ungrouped",
+      "create": "New workspace",
+      "name": "Workspace name",
+      "rename": "Rename {{name}}",
+      "delete": "Delete {{name}}",
+      "deleteMessage": "Projects in this workspace will move to Ungrouped.",
+      "moveUp": "Move {{name}} up",
+      "moveDown": "Move {{name}} down",
+      "assign": "Move {{project}} to workspace"
+    },
+    "framework": {
+      "loading": "Loading commands…",
+      "menu": "Commands",
+      "menuFor": "Commands for {{project}}",
+      "run": "Run {{label}}",
+      "pin": "Pin {{label}}",
+      "unpin": "Unpin {{label}}",
+      "pinLimit": "Two commands are already pinned",
+      "add": "Add custom command",
+      "edit": "Edit {{label}}",
+      "remove": "Delete {{label}}",
+      "label": "Label",
+      "command": "Command",
+      "output": "Output",
+      "confirmBeforeRun": "Ask before running",
+      "text": "Show output",
+      "silent": "Notify on completion",
+      "url": "Show links",
+      "terminal": "Open terminal",
+      "confirm": "Run {{label}} in {{project}}?",
+      "freshWarning": "This drops all tables in the configured database, runs the migrations and seeds it again.",
+      "completed": "{{label}} completed in {{project}}.",
+      "failed": "{{label}} failed in {{project}}. {{error}}",
+      "running": "Running…",
+      "failure": "Command failed",
+      "done": "Completed",
+      "copyFailed": "Could not copy the link.",
+      "copied": "Link copied.",
+      "copy": "Copy",
+      "open": "Open",
+      "noLinks": "No links found in standard output."
     }
   },
   "deployments": {
@@ -2578,6 +2690,10 @@
     }
   },
   "errors": {
+    "projectWorkspaces": {
+      "duplicateName": "A workspace with this name already exists.",
+      "notFound": "Workspace no longer exists."
+    },
     "projectTunnel": {
       "paused": "Resume this project before creating a public link.",
       "originUnavailable": "Start the web server in LaraEnv and check that the project’s local address opens.",
@@ -3044,6 +3160,17 @@
       "accountRequired": "Cloud account identity unavailable; sign in before importing",
       "profileChanged": "Cloud profile changed during import; no local records were imported",
       "busy": "Another deployment operation is already running"
+    },
+    "frameworkCommands": {
+      "notFound": "Command is no longer available for this project.",
+      "invalid": "Enter a label, a command and a valid output mode.",
+      "pinLimit": "A project can have up to two pinned commands.",
+      "invalidRun": "Invalid command run identifier.",
+      "busy": "A command is already using this run identifier or the concurrent command limit was reached.",
+      "confirmation": "Confirm this destructive command before running it.",
+      "terminalMode": "Open this command in the project's terminal.",
+      "unavailable": "The selected command is unavailable for this project.",
+      "exit": "Command exited with code {{code}}."
     }
   },
   "git": {

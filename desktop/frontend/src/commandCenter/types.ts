@@ -44,10 +44,12 @@ export type IntentAction =
   | "openAgents"
   | "launchAgent"
   | "focusTerminal"
+  | "frameworkCommand"
   | "focusAgentSession"
   | "resumeAgentSession";
 
 export interface CommandIntent {
+  commandId?: string;
   action: IntentAction;
   command?: string;
   shell?: string;
@@ -103,6 +105,7 @@ export type CommandContext = {
   openSSH: (host: string) => void;
   newProject: (kind?: string) => void;
   flash: (msg: string) => void;
+  runFrameworkCommand?: (project: string, commandId: string) => void;
   // Current panes come from the mounted workspace, including inactive tabs.
   openTerminals?: OpenTerminal[];
   focusTerminal?: (terminalId: string) => void;

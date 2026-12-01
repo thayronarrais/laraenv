@@ -1,13 +1,11 @@
-// Auto-generated palette commands built from live app state: navigation to each
-// page, service controls (from ListServices), and per-project actions (from
-// ListProjects). Merged with the user's custom commands by useCommandCenter.
+// Palette commands for navigation, services, and project creation. The hook
+// merges them with project-specific actions and the user's custom shortcuts.
 
 // @ts-ignore
 import {
-  ListServices, ListProjects,
+  ListServices,
   StartService, StopService, ReloadService,
   StartManagedAll, StopManagedAll, ReloadStack,
-  OpenProjectFolder, OpenProjectInEditor, OpenURL, OpenProjectTerminal,
 } from "../../wailsjs/go/main/App";
 import type { CommandContext, RuntimeCommand } from "./types";
 
@@ -79,26 +77,6 @@ export async function buildBuiltinCommands(ctx: CommandContext, _agentSessionsEn
       run: () => ctx.newProject(kind.kind),
     });
   }
-  try {
-    const projs: { name: string; url: string }[] = await ListProjects();
-    for (const p of projs) {
-      cmds.push({
-        id: `proj:term:${p.name}`,
-        label: t("commandCenter.builtins.openTerminal", { name: p.name }),
-        group: groupProjects,
-        // Tab fills "<project> " so the user can type a command (php artisan / npm)
-        // and run it in that project; Enter just opens the terminal.
-        complete: `${p.name} `,
-        intent: { action: "openTerminal", project: p.name },
-        // Enter → native external terminal; Shift+Enter (altRun) → in-app xterm.js tab.
-        run: () => { void OpenProjectTerminal(p.name, ""); },
-        altRun: () => ctx.openTerminal({ project: p.name }),
-      });
-      cmds.push({ id: `proj:folder:${p.name}`, label: t("commandCenter.builtins.openFolder", { name: p.name }), group: groupProjects, intent: { action: "openFolder", project: p.name }, run: async () => { await OpenProjectFolder(p.name); } });
-      cmds.push({ id: `proj:editor:${p.name}`, label: t("commandCenter.builtins.openInEditor", { name: p.name }), group: groupProjects, intent: { action: "openEditor", project: p.name }, run: async () => { await OpenProjectInEditor(p.name, ""); } });
-      if (p.url) cmds.push({ id: `proj:browser:${p.name}`, label: t("commandCenter.builtins.openInBrowser", { name: p.name }), group: groupProjects, hint: p.url, intent: { action: "openBrowser", url: p.url }, run: async () => { await OpenURL(p.url); } });
-    }
-  } catch (e) { console.error("[commandCenter] ListProjects failed", e); }
 
   return cmds;
 }

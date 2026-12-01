@@ -11,7 +11,8 @@
 // "execute" row runs on Enter. php artisan / npm completions come from the
 // project itself (ListProjectCommands), fetched lazily and cached by the host.
 
-import type { CommandIntent } from "./types";
+import { projectDisplayName, type CommandProject } from "./projectCommands";
+import type { CommandIntent, RuntimeCommand } from "./types";
 // @ts-ignore — native (external) launchers; xterm.js paths go through LauncherData.
 import { OpenProjectTerminalCmd, OpenExternalSSH } from "../../wailsjs/go/main/App";
 
@@ -26,7 +27,8 @@ export type LauncherRow =
 export type LauncherMode = "none" | "exclusive";
 
 export type LauncherData = {
-  projects: string[];
+  projects: CommandProject[];
+  framework?: RuntimeCommand[];
   sshHosts: string[];
   agentProviders: { id: "claude" | "codex" | "kimi" | "opencode"; label: string }[];
   getProjectCommands: (name: string) => { artisan: string[]; npm: string[] } | null;
@@ -73,8 +75,10 @@ export function computeLauncher(query: string, d: LauncherData): { mode: Launche
 
   // --- "<project> <command…>" ------------------------------------------
   const projToken = q.slice(0, firstSpace);
-  const projName = d.projects.find((p) => ci(p) === ci(projToken));
-  if (!projName) return { mode: "none", rows: [] };
+  const project = d.projects.find((p) => ci(p.name) === ci(projToken));
+  if (!project) return { mode: "none", rows: [] };
+  const projName = project.name;
+  const displayName = projectDisplayName(project);
 
   const rest = q.slice(firstSpace + 1);
   const cmdLine = rest.trim();
@@ -88,7 +92,7 @@ export function computeLauncher(query: string, d: LauncherData): { mode: Launche
       rows.push({
         kind: "execute",
         key: `agent:${projName}:${exact.id}`,
-        label: `${projName} + ${exact.label}`,
+        label: `${displayName} + ${exact.label}`,
         hint: d.t("commandCenter.launcher.startAgentHint"),
         intent: { action: "launchAgent", project: projName, agentId: exact.id, agentLabel: exact.label },
         run: () => d.launchAgent(projName, exact.id, exact.label),
@@ -96,7 +100,7 @@ export function computeLauncher(query: string, d: LauncherData): { mode: Launche
     }
     for (const provider of providerMatches) {
       if (provider.id === exact?.id) continue;
-      rows.push({ kind: "suggest", key: `agent-suggest:${provider.id}`, label: provider.label, hint: d.t("commandCenter.launcher.agentForProject", { project: projName }), complete: `${projName} ${provider.id}` });
+      rows.push({ kind: "suggest", key: `agent-suggest:${provider.id}`, label: provider.label, hint: d.t("commandCenter.launcher.agentForProject", { project: displayName }), complete: `${projName} ${provider.id}` });
     }
     return { mode: "exclusive", rows };
   }
@@ -107,10 +111,15 @@ export function computeLauncher(query: string, d: LauncherData): { mode: Launche
   const artisan = cmds?.artisan ?? [];
   const npm = cmds?.npm ?? [];
 
-  const rows: LauncherRow[] = [];
-
-  if (cmdLine) {
-    rows.push({ kind: "execute", key: "run", label: d.t("commandCenter.launcher.runCommand", { command: cmdLine }), hint: d.t("commandCenter.launcher.inProject", { project: projName }), intent: { action: "terminal", command: cmdLine, project: projName }, run: () => { void OpenProjectTerminalCmd(projName, "", cmdLine); }, altRun: () => d.runInTerminal({ command: cmdLine, project: projName }) });
+  const actions = (d.framework ?? []).filter(command => command.intent?.project === projName
+    && (!cmdLine || ci(command.label).includes(ci(cmdLine)) || ci(command.hint ?? '').includes(ci(cmdLine))));
+  const exact = (command: RuntimeCommand) => ci(command.hint ?? '') === ci(cmdLine) || ci(command.label) === ci(cmdLine);
+  actions.sort((a, b) => Number(exact(b)) - Number(exact(a)));
+  const rows: LauncherRow[] = actions.map(command => ({
+    kind: "execute", key: command.id, label: command.label, hint: command.hint, intent: command.intent, run: command.run,
+  }));
+  if (cmdLine && !actions.some(exact)) {
+    rows.unshift({ kind: "execute", key: "run", label: d.t("commandCenter.launcher.runCommand", { command: cmdLine }), hint: d.t("commandCenter.launcher.inProject", { project: displayName }), intent: { action: "terminal", command: cmdLine, project: projName }, run: () => { void OpenProjectTerminalCmd(projName, "", cmdLine); }, altRun: () => d.runInTerminal({ command: cmdLine, project: projName }) });
   }
 
   const tokens = rest.split(/\s+/);
@@ -123,7 +132,7 @@ export function computeLauncher(query: string, d: LauncherData): { mode: Launche
   if (prefixTokens.length === 0) {
     if (!last) {
       for (const provider of d.agentProviders) {
-        rows.push({ kind: "suggest", key: `agent:${provider.id}`, label: provider.label, hint: d.t("commandCenter.launcher.agentForProject", { project: projName }), complete: `${projName} ${provider.id}` });
+        rows.push({ kind: "suggest", key: `agent:${provider.id}`, label: provider.label, hint: d.t("commandCenter.launcher.agentForProject", { project: displayName }), complete: `${projName} ${provider.id}` });
       }
     }
     for (const b of BASE_RUNNERS) {

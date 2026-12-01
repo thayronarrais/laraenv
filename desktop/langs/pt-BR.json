@@ -576,6 +576,43 @@
     }
   },
   "dashboard": {
+    "health": {
+      "title": "Saúde do sistema",
+      "checking": "Verificando…",
+      "unavailable": "Indisponível",
+      "healthy": "Saudável",
+      "attention": "Atenção",
+      "problem": "Problema",
+      "refresh": "Verificar novamente",
+      "web": "Servidor web",
+      "php": "PHP-FPM",
+      "hosts": "Arquivo hosts",
+      "watcher": "Monitor de projetos",
+      "vcRuntime": "Runtime do Visual C++",
+      "ports": "Portas 80 e 443",
+      "startService": "Iniciar",
+      "repairHosts": "Corrigir arquivo hosts",
+      "installRuntime": "Obter runtime",
+      "openDownloads": "Abrir downloads"
+    },
+    "activity": {
+      "title": "Atividade recente",
+      "empty": "Nenhuma atividade por enquanto.",
+      "loadFailed": "Não foi possível carregar a atividade recente.",
+      "refresh": "Atualizar atividade",
+      "projectCreated": "Projeto {{target}} criado",
+      "vhostRegenerated": "Host virtual de {{target}} regenerado",
+      "serviceStarted": "Serviço {{target}} iniciado",
+      "serviceStopped": "Serviço {{target}} parado",
+      "workerFailed": "Falha em {{worker}} no projeto {{target}}",
+      "workerHealed": "{{worker}} voltou a funcionar no projeto {{target}}",
+      "queueWorker": "Worker da fila",
+      "cronWorker": "Tarefa agendada",
+      "devWorker": "Servidor de desenvolvimento",
+      "phpGlobal": "Versão global do PHP alterada para {{target}}",
+      "phpProject": "PHP de {{target}} alterado para {{version}}",
+      "updateInstalled": "LaraEnv {{target}} instalado"
+    },
     "services": {
       "title": "Serviços",
       "emptyPrefix": "Nada configurado ainda. Clique em",
@@ -640,6 +677,36 @@
     }
   },
   "projects": {
+    "env": {
+      "tab": "Env",
+      "overview": "Visão geral",
+      "file": "Arquivo de ambiente",
+      "empty": "Nenhum arquivo de ambiente neste projeto.",
+      "loading": "Carregando arquivos de ambiente…",
+      "loadError": "Não foi possível carregar o arquivo de ambiente.",
+      "retry": "Tentar novamente",
+      "backup": "Fazer backup antes de salvar",
+      "save": "Salvar",
+      "saved": "Alterações salvas.",
+      "restore": "Restaurar backup",
+      "backups": "Backups",
+      "backupsUnavailable": "Não foi possível carregar os backups deste arquivo.",
+      "noBackups": "Nenhum backup disponível.",
+      "restored": "Backup restaurado.",
+      "missing": "Chaves ausentes neste arquivo",
+      "managed": "Chaves gerenciadas pelo LaraEnv",
+      "cancel": "Cancelar",
+      "confirmRestore": "Substituir o arquivo atual por este backup? As alterações não salvas serão descartadas.",
+      "discard": "Descartar alterações",
+      "discardChanges": "Descartar as alterações não salvas neste arquivo de ambiente?",
+      "saveError": "Não foi possível salvar. Suas alterações continuam no editor.",
+      "restoreError": "Não foi possível restaurar o backup.",
+      "conflict": "O arquivo foi alterado no disco. Suas alterações continuam no editor.",
+      "reload": "Recarregar do disco",
+      "dirty": "Alterações não salvas",
+      "reviewDisk": "Comparar com o disco",
+      "diskVersion": "Versão atual no disco"
+    },
     "appLogs": {
       "title": "Logs da aplicação",
       "search": "Buscar mensagens, contexto e stack traces",
@@ -1229,6 +1296,51 @@
         "inspection_failed": "Não foi possível verificar este projeto. Execute as verificações novamente.",
         "unknown": "Confira os detalhes da verificação."
       }
+    },
+    "groups": {
+      "all": "Todos os workspaces",
+      "filter": "Filtrar por workspace",
+      "ungrouped": "Sem grupo",
+      "create": "Novo workspace",
+      "name": "Nome do workspace",
+      "rename": "Renomear {{name}}",
+      "delete": "Excluir {{name}}",
+      "deleteMessage": "Os projetos deste workspace passarão para Sem grupo.",
+      "moveUp": "Mover {{name}} para cima",
+      "moveDown": "Mover {{name}} para baixo",
+      "assign": "Mover {{project}} para um workspace"
+    },
+    "framework": {
+      "loading": "Carregando comandos…",
+      "menu": "Comandos",
+      "menuFor": "Comandos de {{project}}",
+      "run": "Executar {{label}}",
+      "pin": "Fixar {{label}}",
+      "unpin": "Desafixar {{label}}",
+      "pinLimit": "Dois comandos já estão fixados",
+      "add": "Adicionar comando personalizado",
+      "edit": "Editar {{label}}",
+      "remove": "Excluir {{label}}",
+      "label": "Nome",
+      "command": "Comando",
+      "output": "Saída",
+      "confirmBeforeRun": "Confirmar antes de executar",
+      "text": "Mostrar saída",
+      "silent": "Avisar ao concluir",
+      "url": "Mostrar links",
+      "terminal": "Abrir terminal",
+      "confirm": "Executar {{label}} em {{project}}?",
+      "freshWarning": "Todas as tabelas do banco configurado serão excluídas. As migrações e os seeders serão executados em seguida.",
+      "completed": "{{label}} concluído em {{project}}.",
+      "failed": "Falha em {{label}} no projeto {{project}}. {{error}}",
+      "running": "Em execução…",
+      "failure": "Falha na execução",
+      "done": "Concluído",
+      "copyFailed": "Não foi possível copiar o link.",
+      "copied": "Link copiado.",
+      "copy": "Copiar",
+      "open": "Abrir",
+      "noLinks": "Nenhum link encontrado na saída padrão."
     }
   },
   "deployments": {
@@ -2595,6 +2707,10 @@
     }
   },
   "errors": {
+    "projectWorkspaces": {
+      "duplicateName": "Já existe um workspace com esse nome.",
+      "notFound": "Este workspace não existe mais."
+    },
     "projectTunnel": {
       "paused": "Retome este projeto antes de criar um link público.",
       "originUnavailable": "Inicie o servidor web no LaraEnv e verifique se o endereço local do projeto abre.",
@@ -3061,6 +3177,17 @@
       "accountRequired": "Identidade da conta de nuvem indisponível; entre na conta antes de importar",
       "profileChanged": "O perfil de nuvem mudou durante a importação; nenhum registro local foi importado",
       "busy": "Outra operação de deploy já está em execução"
+    },
+    "frameworkCommands": {
+      "notFound": "O comando não está mais disponível para este projeto.",
+      "invalid": "Informe um nome, um comando e um modo de saída válido.",
+      "pinLimit": "Cada projeto pode ter até dois comandos fixados.",
+      "invalidRun": "Identificador de execução inválido.",
+      "busy": "Esta execução já está em andamento ou o limite de comandos simultâneos foi atingido.",
+      "confirmation": "Confirme a execução deste comando destrutivo.",
+      "terminalMode": "Abra este comando no terminal do projeto.",
+      "unavailable": "O comando selecionado está indisponível neste projeto.",
+      "exit": "O comando terminou com o código {{code}}."
     }
   },
   "git": {

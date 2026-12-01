@@ -9,6 +9,7 @@ import (
 )
 
 type Project struct {
+	WorkspaceName  string            `json:"workspaceName"`
 	PhpRuntime     RuntimeResolution `json:"phpRuntime"`
 	NodeRuntime    RuntimeResolution `json:"nodeRuntime"`
 	Paused         bool              `json:"paused"`
@@ -39,8 +40,10 @@ func (s *Scanner) Root() string { return s.cfg.Get().Projects.Root }
 func (s *Scanner) TLD() string { return s.cfg.Get().Projects.TLD }
 
 func (s *Scanner) List() ([]Project, error) {
-	root := s.Root()
-	tld := s.TLD()
+	snapshot := s.cfg.Get()
+	prefs := snapshot.Projects
+	root := prefs.Root
+	tld := prefs.TLD
 	if tld == "" {
 		tld = "test"
 	}
@@ -52,7 +55,10 @@ func (s *Scanner) List() ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	prefs := s.cfg.Get().Projects
+	workspaceNames := make(map[string]string, len(snapshot.ProjectWorkspaces.Groups))
+	for _, group := range snapshot.ProjectWorkspaces.Groups {
+		workspaceNames[group.ID] = group.Name
+	}
 	versions := prefs.PhpVersions
 	nodeVersions := prefs.NodeVersions
 	proxyPorts := prefs.ProxyPorts
@@ -70,6 +76,7 @@ func (s *Scanner) List() ([]Project, error) {
 			scheme = "https://"
 		}
 		out = append(out, Project{
+			WorkspaceName:  workspaceNames[snapshot.ProjectWorkspaces.Assignments[e.Name()]],
 			Paused:         prefs.Paused[e.Name()],
 			Name:           e.Name(),
 			URL:            scheme + e.Name() + "." + tld,

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lara4ever/internal/processtree"
 )
 
 const structuredLimit int64 = 16 << 20
@@ -141,7 +143,7 @@ func run(ctx context.Context, dir string, args []string, stdin []byte, stdoutLim
 		cmd.Stdout = io.MultiWriter(out, stdoutStream)
 		cmd.Stderr = io.MultiWriter(errout, stderrStream)
 	}
-	err := runProcess(cmd)
+	err := processtree.Run(cmd)
 	if emit != nil {
 		stdoutStream.flush()
 		stderrStream.flush()

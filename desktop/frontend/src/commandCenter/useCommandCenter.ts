@@ -13,6 +13,8 @@ import {
   OpenProjectFolder, OpenProjectInEditor, OpenURL,
   GetAgentSessionsEnabled, ListAgentProfiles,
 } from "../../wailsjs/go/main/App";
+import type { config } from "../../wailsjs/go/models";
+import { applyProjectWorkspaces, buildProjectCommands, type CommandProject } from "./projectCommands";
 import { buildOpenTerminalCommands, buildBuiltinCommands } from "./builtins";
 // @ts-ignore
 import { EventsOn } from "../../wailsjs/runtime";
@@ -43,9 +45,11 @@ export function useCommandCenter(ctx: CommandContext) {
   const [custom, setCustom] = useState<CommandShortcut[]>([]);
   const [builtins, setBuiltins] = useState<RuntimeCommand[]>([]);
   const [agentProviders, setAgentProviders] = useState<{ id: "claude" | "codex" | "kimi" | "opencode"; label: string }[]>([]);
-  // Launcher data: project + SSH host names, and a lazily-filled cache of each
+  // Launcher data: projects, SSH hosts, and a lazily-filled cache of each
   // project's artisan/npm vocabulary keyed by project name.
-  const [projects, setProjects] = useState<string[]>([]);
+  const [projects, setProjects] = useState<CommandProject[]>([]);
+  const projectRevision = useRef(0);
+  const latestWorkspaces = useRef<config.ProjectWorkspaces | null>(null);
   const [sshHosts, setSshHosts] = useState<string[]>([]);
   const projectCmdCache = useRef<Map<string, { artisan: string[]; npm: string[] }>>(new Map());
   const [cacheVersion, setCacheVersion] = useState(0);
@@ -95,6 +99,7 @@ export function useCommandCenter(ctx: CommandContext) {
   const runIntent = useCallback((i: CommandIntent) => {
     const x = ctxRef.current;
     switch (i.action) {
+      case "frameworkCommand": if (i.project && i.commandId) x.runFrameworkCommand?.(i.project, i.commandId); break;
       case "navigate": if (i.page) x.navigate(i.page); break;
       case "newProject": x.newProject(i.projectKind); break;
       case "openTerminal": x.openTerminal({ project: i.project, shell: i.shell }); break;
@@ -112,7 +117,24 @@ export function useCommandCenter(ctx: CommandContext) {
     }
   }, []);
 
+  const reloadProjects = useCallback(async () => {
+    const revision = ++projectRevision.current;
+    const initialWorkspaces = latestWorkspaces.current;
+    try {
+      const current = (await ListProjects()) ?? [];
+      if (revision !== projectRevision.current) return;
+      const snapshot = latestWorkspaces.current;
+      setProjects(snapshot && snapshot !== initialWorkspaces ? applyProjectWorkspaces(current, snapshot) : current);
+    } catch (e) { console.error("[commandCenter] ListProjects failed", e); }
+  }, []);
+
+  useEffect(() => EventsOn("project:workspaces-changed", (snapshot: config.ProjectWorkspaces) => {
+    latestWorkspaces.current = snapshot;
+    setProjects(current => applyProjectWorkspaces(current, snapshot));
+  }), []);
+
   const reload = useCallback(async () => {
+    const pendingProjects = reloadProjects();
     try {
       const cc = await GetCommandCenter();
       setPaletteHotkey(cc.paletteHotkey || "Ctrl+K");
@@ -132,11 +154,11 @@ export function useCommandCenter(ctx: CommandContext) {
       setAgentProviders([]);
     }
     try {
-      const [projs, hosts] = await Promise.all([ListProjects(), ListSSHHosts()]);
-      setProjects((projs ?? []).map((p: any) => p.name));
+      const hosts = await ListSSHHosts();
       setSshHosts((hosts ?? []).map((h: any) => h.name));
     } catch (e) { console.error(e); }
-  }, []);
+    await pendingProjects;
+  }, [reloadProjects]);
 
   useEffect(() => { void reload(); }, [reload]);
 
@@ -157,7 +179,11 @@ export function useCommandCenter(ctx: CommandContext) {
     [custom, execute, t],
   );
 
-  const commands = useMemo(() => [...terminalCommands, ...customCommands, ...builtins], [terminalCommands, customCommands, builtins]);
+  const projectCommands = useMemo(() => buildProjectCommands(projects, {
+    t,
+    openTerminal: opts => ctxRef.current.openTerminal(opts),
+  }), [projects, t]);
+  const commands = useMemo(() => [...terminalCommands, ...customCommands, ...builtins, ...projectCommands], [terminalCommands, customCommands, builtins, projectCommands]);
 
   const launchAgent = useCallback((project: string, agentId: "claude" | "codex" | "kimi" | "opencode", label: string) => {
     ctxRef.current.launchAgent?.(project, agentId, label);

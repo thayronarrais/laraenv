@@ -5495,7 +5495,7 @@ Source: https://pkg.go.dev/github.com/google/shlex@v0.0.0-20191202100458-e7afc7f
 
 github.com/google/uuid v1.6.0
 pkg:golang/github.com/google/uuid@v1.6.0
-Scopes: windows-desktop
+Scopes: linux-tui, windows-desktop, windows-tui
 Declared license: BSD-3-Clause
 Evidence: collected
 Source: https://pkg.go.dev/github.com/google/uuid@v1.6.0

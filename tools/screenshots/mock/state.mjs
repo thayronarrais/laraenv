@@ -9,6 +9,22 @@ export const BASE_STATE = {
     { name: "nginx", label: "Nginx" },
   ],
   serviceStatus: "running",
+  dashboardHealth: {
+    state: "healthy",
+    components: [
+      { id: "web", state: "healthy", detail: "nginx" },
+      { id: "php:8.4", state: "healthy", detail: "8.4" },
+      { id: "hosts", state: "healthy", detail: "" },
+      { id: "watcher", state: "healthy", detail: "" },
+      { id: "vcRuntime", state: "healthy", detail: "" },
+      { id: "ports", state: "healthy", detail: "" },
+    ],
+  },
+  dashboardActivity: [
+    { id: "3", kind: "service-started", page: "services", target: "nginx", timestamp: "2026-10-20T09:32:00Z" },
+    { id: "2", kind: "php-switched", page: "php", target: "8.4", timestamp: "2026-10-20T09:30:00Z" },
+    { id: "1", kind: "update-installed", page: "updates", target: "0.5.6", timestamp: "2026-10-20T09:28:00Z" },
+  ],
   php: [
     { version: "7.4", path: "C:/php/7.4", active: false },
     { version: "8.1", path: "C:/php/8.1", active: false },

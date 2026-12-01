@@ -73,7 +73,8 @@ function phaseLabel(t: (key: string) => string, phase?: string): string {
 }
 
 export type RuntimeDownloadRequest = { seq: number; kind: 'php' | 'nodejs'; version?: string };
-export default function Downloads({ flash, runtimeRequest }: { flash: (m: string) => void; runtimeRequest?: RuntimeDownloadRequest }) {
+export type DownloadRequest = RuntimeDownloadRequest | { seq: number; kind: 'server' };
+export default function Downloads({ flash, runtimeRequest }: { flash: (m: string) => void; runtimeRequest?: DownloadRequest }) {
   const { t, formatNumber } = useI18n();
   const GROUP_LABELS = useMemo(
     () => Object.fromEntries(Object.entries(GROUP_LABEL_KEYS).map(([k, key]) => [k, t(key)])),
@@ -89,8 +90,8 @@ export default function Downloads({ flash, runtimeRequest }: { flash: (m: string
 
   useEffect(() => {
     if (!runtimeRequest) return;
-    setRuntimeFocus(runtimeRequest);
-    setCategory('language');
+    setRuntimeFocus(runtimeRequest.kind === 'server' ? null : runtimeRequest);
+    setCategory(runtimeRequest.kind === 'server' ? 'server' : 'language');
     setQuery('');
   }, [runtimeRequest]);
 

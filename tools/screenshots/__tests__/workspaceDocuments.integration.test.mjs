@@ -244,9 +244,22 @@ describe("workspace documents in production Chromium with real Monaco and xterm"
       expect(comparison.overflow).toBe(false);
       await page.screenshot({ path: path.join(images, "wide-diff-1366x768.png") });
       expect(run.errors).toEqual([]);
-      await page.evaluate(() => { const file = window.__docs.files["worktree-a/README.md"]; file.text = "# A\ndisk two"; file.revision = "rev-a-3"; });
+      // Change the disk after the editor has submitted its reviewed revision.
+      // An earlier change may legitimately reach the diff through its background poll.
+      await page.evaluate(() => { window.__docs.deferSave = true; });
       await page.getByRole("button", { name: "Save merged text" }).click();
-      await page.waitForFunction(() => window.__docs.saves.length === 2);
+      await page.waitForFunction(() => window.__docs.saves.length === 2 && !!window.__docs.releaseSave);
+      expect(await page.evaluate(() => window.__docs.saves[1].expectedRevision)).toBe("rev-a-2");
+      await page.evaluate(() => {
+        const fixture = window.__docs;
+        const file = fixture.files["worktree-a/README.md"];
+        file.text = "# A\ndisk two";
+        file.revision = "rev-a-3";
+        fixture.deferSave = false;
+        fixture.releaseSave();
+      });
+      await page.waitForFunction(() => window.monaco.editor.getModels().some(model =>
+        model.uri.path.endsWith("/disk/rev-a-3") && model.getValue() === "# A\ndisk two"));
       expect(run.errors).toEqual([]);
       expect(await page.evaluate(() => window.__docs.files["worktree-a/README.md"].text)).toBe("# A\ndisk two");
       expect(await page.getByRole("button", { name: "Compare changes" }).isVisible()).toBe(true);

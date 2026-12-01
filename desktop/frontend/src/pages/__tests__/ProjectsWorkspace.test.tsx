@@ -24,6 +24,10 @@ vi.mock('../../components/SiteDoctorModal', () => ({
       <button onClick={onClose}>Close test Doctor</button></div> : null,
 }));
 vi.mock('../../components/DevServerLogsModal', () => ({ default: () => null }));
+vi.mock('../../components/ProjectEnvTextEditor', () => ({
+  default: ({ draft, onEdit }: { draft: string; onEdit(value: string): void }) =>
+    <textarea aria-label="Env editor" value={draft} onChange={event => onEdit(event.target.value)} />,
+}));
 
 const project = (name: string, tags = ['Client A']) => ({
   name, url: `http://${name}.test`, path: `C:\\sites\\${name}`, kind: 'laravel', docRoot: `C:\\sites\\${name}\\public`,
@@ -47,9 +51,10 @@ function mount(width = 1280) {
   const flash = vi.fn();
   const onOpenTerminal = vi.fn();
   const onRunCommand = vi.fn();
-  render(<I18nProvider><DialogProvider><Projects flash={flash} onOpenLocalHttps={vi.fn()}
-    onOpenTerminal={onOpenTerminal} onRunCommand={onRunCommand} onOpenAgent={vi.fn()} onOpenCron={vi.fn()} /></DialogProvider></I18nProvider>);
-  return { flash, onOpenTerminal, onRunCommand };
+  const content = (openProject?: { name: string; seq: number }) => <I18nProvider><DialogProvider><Projects openProject={openProject} flash={flash} onOpenLocalHttps={vi.fn()}
+    onOpenTerminal={onOpenTerminal} onRunCommand={onRunCommand} onOpenAgent={vi.fn()} onOpenCron={vi.fn()} /></DialogProvider></I18nProvider>;
+  const view = render(content());
+  return { flash, onOpenTerminal, onRunCommand, openActivity: (name: string, seq: number) => view.rerender(content({ name, seq })) };
 }
 async function select(name = 'alpha') {
   fireEvent.click(await screen.findByRole('button', { name: `Select project ${name}` }));
@@ -82,6 +87,67 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Projects workspace integration', () => {
+  it('opens activity for a project in a collapsed workspace once and preserves its Env draft when navigation is cancelled', async () => {
+    backend.api.ListProjects.mockResolvedValue([project('alpha'), project('beta'), project('project-00')]);
+    backend.api.GetProjectWorkspaces.mockResolvedValue({
+      groups: [{ id: 'group', name: 'Team Atlas', collapsed: true }], assignments: { alpha: 'group' }, ungroupedCollapsed: false,
+    });
+    backend.api.ListProjectEnvFiles.mockResolvedValue(['.env']);
+    backend.api.ReadProjectEnvFile.mockResolvedValue({
+      name: '.env', content: 'CACHE=old', revision: '1', missingKeys: [], managedKeys: [], backups: [],
+    });
+    const { openActivity } = mount();
+    await screen.findByRole('button', { name: 'Team Atlas' });
+    expect(screen.queryByRole('button', { name: 'Select project alpha' })).toBeNull();
+    openActivity('alpha', 1);
+    const panel = await screen.findByRole('region', { name: 'Project details · alpha' });
+    fireEvent.click(within(panel).getByRole('tab', { name: 'Env' }));
+    fireEvent.change(await within(panel).findByRole('textbox', { name: 'Env editor' }), { target: { value: 'CACHE=draft' } });
+    openActivity('beta', 2);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(within(panel).getByDisplayValue('CACHE=draft')).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('tab', { name: 'Overview' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard changes' }));
+    await within(panel).findByRole('region', { name: 'Quick launch' });
+    fireEvent.click(screen.getByRole('button', { name: 'Select project project-00' }));
+    await screen.findByRole('region', { name: 'Project details · project-00' });
+    expect(screen.queryByRole('region', { name: 'Project details · beta' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Team Atlas' }).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps unsaved Env edits when switching project is cancelled', async () => {
+    backend.api.ListProjectEnvFiles.mockResolvedValue(['.env']);
+    backend.api.ReadProjectEnvFile.mockResolvedValue({
+      name: '.env', content: 'CACHE=old', revision: '1', missingKeys: [], managedKeys: [], backups: [],
+    });
+    mount();
+    const panel = await select();
+    fireEvent.click(within(panel).getByRole('tab', { name: 'Env' }));
+    fireEvent.change(await within(panel).findByRole('textbox', { name: 'Env editor' }), { target: { value: 'CACHE=new' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select project beta' }));
+    const confirm = await screen.findByRole('dialog');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(within(panel).getByDisplayValue('CACHE=new')).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('tab', { name: 'Overview' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(within(panel).getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected')).toBe('true'));
+  });
+
+  it('opens the Env tab only on request and scopes the file list to the selected project', async () => {
+    mount();
+    const panel = await select('beta');
+    const tab = within(panel).getByRole('tab', { name: 'Env' });
+    expect(backend.api.ListProjectEnvFiles).not.toHaveBeenCalled();
+    backend.api.ListProjectEnvFiles.mockResolvedValue([]);
+    fireEvent.click(tab);
+    await waitFor(() => expectCalledOnce(backend.api.ListProjectEnvFiles, 'beta'));
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(within(panel).getByRole('tab', { name: 'Overview' }));
+    expect(within(panel).getByRole('region', { name: 'Quick launch' })).toBeTruthy();
+  });
+
   it('shows the selected project’s public test link and copies it with the desktop clipboard', async () => {
     const url = 'https://project-preview.trycloudflare.com';
     backend.api.GetProjectTunnel.mockResolvedValue({ state: 'running', url, error: '' });

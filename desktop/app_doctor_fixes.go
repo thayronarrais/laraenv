@@ -156,6 +156,9 @@ func (a *App) ApplyDoctorFix(request DoctorFixRequest) (DoctorFixResult, error) 
 		if err == nil {
 			target, _ := a.doctorTarget(p)
 			err = sitedoctor.CreateDatabase(ctx, connection, doctorDatabaseExecutor(p, target.PHPExe, progress))
+			if err == nil && p.Kind == "laravel" {
+				err = a.cfg.SetProjectDatabaseManaged(p.Name, true)
+			}
 		}
 	case "hosts":
 		a.projectRuntimeMu.Lock()

@@ -38,6 +38,7 @@ type Props = {
   flash: (msg: string) => void;
   onUpdateAvailabilityChange?: (avail: boolean) => void;
   initialTab?: Tab;
+  tabRequestSeq?: number;
   scrollToPlan?: boolean;
   onConsumed?: () => void;
   onStatusChange?: (s: CloudStatusType | undefined) => void;
@@ -50,6 +51,7 @@ export default function Settings({
   flash,
   onUpdateAvailabilityChange,
   initialTab,
+  tabRequestSeq,
   scrollToPlan,
   onConsumed,
   onStatusChange,
@@ -65,7 +67,7 @@ export default function Settings({
 
   useEffect(() => {
     if (initialTab) setTab(initialTab);
-  }, [initialTab]);
+  }, [initialTab, tabRequestSeq]);
 
   useEffect(() => {
     if (scrollToPlan && tab === "account") {

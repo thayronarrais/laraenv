@@ -1011,6 +1011,7 @@ func runOnce(bin string, args []string, workDir string, timeout time.Duration) e
 }
 
 func (m *Manager) WatchStatus(ctx context.Context, emit func(name, status string)) {
+	type change struct{ name, status string }
 	t := time.NewTicker(1500 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -1018,6 +1019,7 @@ func (m *Manager) WatchStatus(ctx context.Context, emit func(name, status string
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			var changes []change
 			m.mu.Lock()
 			// Watch all known non-internal services so the UI reflects state
 			// even after the user changes the active stack.
@@ -1031,10 +1033,13 @@ func (m *Manager) WatchStatus(ctx context.Context, emit func(name, status string
 				}
 				if m.last[name] != cur {
 					m.last[name] = cur
-					emit(name, cur)
+					changes = append(changes, change{name, cur})
 				}
 			}
 			m.mu.Unlock()
+			for _, change := range changes {
+				emit(change.name, change.status)
+			}
 		}
 	}
 }

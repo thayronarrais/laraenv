@@ -32,6 +32,53 @@ func workerFixture(t *testing.T) (string, string) {
 	return dir, exe
 }
 
+func TestWorkerFailureAndRecoveryEventsExcludeRequestedStops(t *testing.T) {
+	dir, exe := workerFixture(t)
+	events := make(chan string, 12)
+	m := NewManager(func(event string, data ...any) {
+		if len(data) == 1 && data[0] == "demo" {
+			events <- event
+		}
+	}, func(string) string { return exe })
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case got := <-events:
+			if got != want {
+				t.Fatalf("received %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %q", want)
+		}
+	}
+	pid, err := m.Start("demo", dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	killHelper(t, pid)
+	expect("queueworker:status")
+	child, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	expect("queueworker:failed")
+	expect("queueworker:status")
+	pid, err = m.Start("demo", dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	killHelper(t, pid)
+	expect("queueworker:healed")
+	expect("queueworker:status")
+	if err := m.Stop("demo"); err != nil {
+		t.Fatal(err)
+	}
+	expect("queueworker:status")
+}
+
 func killHelper(t *testing.T, pid int) {
 	t.Helper()
 	t.Cleanup(func() {

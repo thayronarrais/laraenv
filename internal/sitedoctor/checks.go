@@ -415,12 +415,27 @@ func hostsFinding(projectURL string, hostnames []string, hosts []byte, readErr e
 		}
 		hostnames = []string{u.Hostname()}
 	}
-	found := map[string]bool{}
-	conflicting := map[string]bool{}
-	unmanagedConflict := map[string]bool{}
-	for _, line := range strings.Split(string(hosts), "\n") {
-		var comment string
-		line, comment, _ = strings.Cut(line, "#")
+	missing, canRepair := IndexHosts(hosts).Missing(hostnames)
+	if len(missing) == 0 {
+		return finding("hosts", "pass", "hosts_ok")
+	}
+	f := finding("hosts", "fail", "hosts_missing")
+	if canRepair {
+		f.FixID = f.ID
+	}
+	return f
+}
+
+// HostMappings records local and conflicting address entries for each alias.
+type HostMappings struct {
+	local, conflicting, unmanagedConflict map[string]bool
+}
+
+// IndexHosts parses one hosts snapshot for diagnostics across multiple projects.
+func IndexHosts(data []byte) HostMappings {
+	m := HostMappings{map[string]bool{}, map[string]bool{}, map[string]bool{}}
+	for _, line := range strings.Split(string(data), "\n") {
+		line, comment, _ := strings.Cut(line, "#")
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -432,36 +447,33 @@ func hostsFinding(projectURL string, hostnames []string, hosts []byte, readErr e
 		for _, host := range fields[1:] {
 			key := strings.ToLower(host)
 			if ip.IsLoopback() {
-				found[key] = true
+				m.local[key] = true
 			} else {
-				conflicting[key] = true
-				// Match the marker emitted by HostsEditor, never a similar
-				// user comment containing the application's name.
+				m.conflicting[key] = true
 				if strings.TrimSpace(comment) != "lara4ever" {
-					unmanagedConflict[key] = true
+					m.unmanagedConflict[key] = true
 				}
 			}
 		}
 	}
-	allFound := true
+	return m
+}
+
+// Missing lists hostnames without an unambiguous loopback entry and indicates
+// whether Doctor can safely repair the set without changing user entries.
+func (m HostMappings) Missing(hostnames []string) ([]string, bool) {
+	var missing []string
 	canRepair := true
 	for _, hostname := range hostnames {
 		key := strings.ToLower(hostname)
-		if !found[key] || conflicting[key] {
-			allFound = false
+		if !m.local[key] || m.conflicting[key] {
+			missing = append(missing, hostname)
 		}
-		if unmanagedConflict[key] {
+		if m.unmanagedConflict[key] {
 			canRepair = false
 		}
 	}
-	if allFound {
-		return finding("hosts", "pass", "hosts_ok")
-	}
-	f := finding("hosts", "fail", "hosts_missing")
-	if canRepair {
-		f.FixID = f.ID
-	}
-	return f
+	return missing, canRepair
 }
 
 func regularFile(path string) bool {

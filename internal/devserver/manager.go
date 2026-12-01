@@ -57,11 +57,12 @@ type LogLine struct {
 }
 
 type process struct {
-	cmd         *exec.Cmd
-	logs        []string
-	mu          sync.Mutex
-	port        int
-	portFromLog bool
+	stopRequested bool // guarded by the manager mutex
+	cmd           *exec.Cmd
+	logs          []string
+	mu            sync.Mutex
+	port          int
+	portFromLog   bool
 	// portPrio ranks the source of the current port so a lower-confidence
 	// signal can't override a higher one. -1 = the reserved guess (no log yet);
 	// 0 = a bare localhost:<port>; 1 = a generic "ready/listening" line (e.g.
@@ -119,7 +120,8 @@ func (p *process) status() Status {
 
 // Manager owns the running processes per project.
 type Manager struct {
-	startMu        sync.Mutex // serializes launches, port reservation, and stops
+	failed         map[string]bool // instances awaiting a successful restart
+	startMu        sync.Mutex      // serializes launches, port reservation, and stops
 	mu             sync.Mutex
 	procs          map[string]*process
 	emit           func(event string, data ...any) // wruntime.EventsEmit
@@ -198,6 +200,7 @@ func NewManager(
 ) *Manager {
 	return &Manager{
 		procs:        map[string]*process{},
+		failed:       map[string]bool{},
 		emit:         emit,
 		pmFinder:     pmFinder,
 		pathDirs:     pathDirs,
@@ -349,9 +352,14 @@ func (m *Manager) StartInstance(instanceID, projectName, projectPath, script, pr
 	p := &process{cmd: cmd, script: scriptLabel, port: port, portPrio: -1, instance: instanceID, project: projectName, path: projectPath}
 	m.mu.Lock()
 	m.procs[instanceID] = p
+	healed := m.failed[instanceID]
+	delete(m.failed, instanceID)
 	m.mu.Unlock()
 	unlock()
 	if m.emit != nil {
+		if healed {
+			m.emit("devserver:healed", projectName)
+		}
 		m.emit("devserver:status", instanceID)
 	}
 
@@ -384,7 +392,16 @@ func (m *Manager) StartInstance(instanceID, projectName, projectPath, script, pr
 	go pump(stdout)
 	go pump(stderr)
 	go func() {
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
+		m.mu.Lock()
+		failed := waitErr != nil && !p.stopRequested && m.procs[instanceID] == p
+		if failed {
+			m.failed[instanceID] = true
+		}
+		m.mu.Unlock()
+		if failed && m.emit != nil {
+			m.emit("devserver:failed", projectName)
+		}
 		m.mu.Lock()
 		if m.procs[instanceID] == p {
 			delete(m.procs, instanceID)
@@ -405,6 +422,9 @@ func (m *Manager) Stop(projectName string) error {
 	defer unlock()
 	m.mu.Lock()
 	p, ok := m.procs[projectName]
+	if ok {
+		p.stopRequested = true
+	}
 	m.mu.Unlock()
 	if !ok || p.cmd == nil || p.cmd.Process == nil {
 		return nil
@@ -425,6 +445,9 @@ func (m *Manager) Stop(projectName string) error {
 		// still try to free any port a detached child left bound below.
 		s := strings.ToLower(string(out))
 		if !strings.Contains(s, "not found") && !strings.Contains(s, "no running") {
+			m.mu.Lock()
+			p.stopRequested = false
+			m.mu.Unlock()
 			return i18n.Wrapf(err, "errors.devserver.taskkillFailed", map[string]any{"output": strings.TrimSpace(string(out))})
 		}
 	}

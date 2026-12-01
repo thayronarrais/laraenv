@@ -30,7 +30,8 @@ type Stack struct {
 
 // Projects holds the projects-related preferences.
 type Projects struct {
-	LogDirectories        map[string]string       `json:"logDirectories,omitempty"` // local project-relative log folders
+	ManagedDatabases      map[string]bool         `json:"managedDatabases,omitempty"` // local provisioning records, never database credentials
+	LogDirectories        map[string]string       `json:"logDirectories,omitempty"`   // local project-relative log folders
 	Paused                map[string]bool         `json:"paused,omitempty"`
 	TLD                   string                  `json:"tld"`                     // e.g. "test"
 	Root                  string                  `json:"root"`                    // e.g. C:\laraenv\www
@@ -173,7 +174,9 @@ type Config struct {
 	// round-trips it so the canvas can be restored on next launch.
 	TerminalWorkspace json.RawMessage `json:"terminalWorkspace,omitempty"`
 	// DocumentWorkspace contains local document references, never buffers.
-	DocumentWorkspace json.RawMessage `json:"documentWorkspace,omitempty"`
+	DocumentWorkspace json.RawMessage                  `json:"documentWorkspace,omitempty"`
+	ProjectWorkspaces ProjectWorkspaces                `json:"projectWorkspaces,omitzero"`
+	FrameworkCommands map[string]FrameworkCommandPrefs `json:"frameworkCommands,omitempty"`
 	// Cloud holds the user's session for the LaraEnv Cloud (Pro tier).
 	// Zero value = not logged in.
 	Cloud Cloud `json:"cloud"`
@@ -276,6 +279,9 @@ type Store struct {
 // been moved since it last ran, or "" when it has not. The caller uses it to
 // fix up the state files and PHP inis, which this package does not own.
 func (s *Store) RelocatedFrom() string { return s.relocatedFrom }
+
+// Directory is the installation's local configuration and backup base.
+func (s *Store) Directory() string { return filepath.Dir(s.path) }
 
 // reconcileRoot detects that the whole environment was moved - a portable
 // copy carried to another drive, or simply a renamed folder - and follows it.
@@ -405,6 +411,7 @@ func (s *Store) Get() Config {
 	out := s.data
 	out.Stack.Enabled = maps.Clone(out.Stack.Enabled)
 	p := &out.Projects
+	p.ManagedDatabases = maps.Clone(p.ManagedDatabases)
 	p.Paused = maps.Clone(p.Paused)
 	p.LogDirectories = maps.Clone(p.LogDirectories)
 	p.PhpVersions = maps.Clone(p.PhpVersions)
@@ -433,6 +440,11 @@ func (s *Store) Get() Config {
 	out.CommandCenter.Commands = slices.Clone(out.CommandCenter.Commands)
 	out.TerminalWorkspace = slices.Clone(out.TerminalWorkspace)
 	out.DocumentWorkspace = slices.Clone(out.DocumentWorkspace)
+	out.ProjectWorkspaces = out.ProjectWorkspaces.clone()
+	out.FrameworkCommands = maps.Clone(out.FrameworkCommands)
+	for project, prefs := range out.FrameworkCommands {
+		out.FrameworkCommands[project] = prefs.clone()
+	}
 	out.Crons = make([]map[string]any, len(s.data.Crons))
 	for i, v := range s.data.Crons {
 		out.Crons[i] = cloneJSONMap(v)
@@ -516,6 +528,12 @@ func (s *Store) SetProjects(p Projects) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := s.data.Projects
+	// Ownership comes from local provisioning. A settings form may carry an
+	// older snapshot, or select a different root with identically named sites.
+	p.ManagedDatabases = nil
+	if paths.SameRoot(p.Root, previous.Root) {
+		p.ManagedDatabases = previous.ManagedDatabases
+	}
 	p.LogDirectories = maps.Clone(p.LogDirectories)
 	p.SSHHosts = maps.Clone(p.SSHHosts)
 	for name, host := range p.SSHHosts {

@@ -40,6 +40,54 @@ func killServerHelper(t *testing.T, pid int) {
 	})
 }
 
+func TestDevServerRecoveryBelongsToFailedInstance(t *testing.T) {
+	dir, exe := serverFixture(t)
+	events := make(chan string, 20)
+	m := NewManager(func(event string, data ...any) {
+		if len(data) == 1 {
+			if target, ok := data[0].(string); ok {
+				events <- event + "/" + target
+			}
+		}
+	}, func(string, string) (string, string, error) { return exe, "npm", nil }, nil, nil)
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case got := <-events:
+			if got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %q", want)
+		}
+	}
+	start := func(instance string) int {
+		t.Helper()
+		pid, err := m.StartInstance(instance, "demo", dir, "", "", 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		killServerHelper(t, pid)
+		return pid
+	}
+	pid := start("worktree")
+	expect("devserver:status/worktree")
+	child, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	expect("devserver:failed/demo")
+	expect("devserver:status/worktree")
+	start("demo")
+	expect("devserver:status/demo")
+	start("worktree")
+	expect("devserver:healed/demo")
+	expect("devserver:status/worktree")
+}
+
 func TestConcurrentStartAndStartInstanceLaunchOneProcess(t *testing.T) {
 	dir, exe := serverFixture(t)
 	entered := make(chan struct{}, 2)

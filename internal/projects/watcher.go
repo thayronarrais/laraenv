@@ -27,6 +27,14 @@ func NewWatcher(root string) *Watcher {
 	return &Watcher{root: root, runtimePaths: make(map[string]string)}
 }
 
+// Running reports whether the watcher has registered the project root and its
+// runtime paths. Run clears the handle on cancellation or failure.
+func (w *Watcher) Running() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.fw != nil
+}
+
 // AddRuntimePath watches a checkout, including worktrees outside the projects
 // root. It may be called before or during Run, concurrently with other callers.
 func (w *Watcher) AddRuntimePath(projectName, path string) error {

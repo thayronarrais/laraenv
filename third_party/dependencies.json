@@ -29436,7 +29436,9 @@
       "version": "v1.6.0",
       "declaredLicense": "BSD-3-Clause",
       "scopes": [
-        "windows-desktop"
+        "linux-tui",
+        "windows-desktop",
+        "windows-tui"
       ],
       "required": true,
       "evidenceStatus": "collected",

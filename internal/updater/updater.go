@@ -176,8 +176,11 @@ func (m *Manager) IsNewer(r *Release) bool {
 	if r == nil || r.Version == "" {
 		return false
 	}
-	return cmpVersion(r.Version, m.currentVersion) > 0
+	return IsNewerVersion(r.Version, m.currentVersion)
 }
+
+// IsNewerVersion compares two release versions using the updater's rules.
+func IsNewerVersion(candidate, current string) bool { return cmpVersion(candidate, current) > 0 }
 
 // Download streams the MSI to the cache dir and verifies the sha256 sidecar
 // (when present). Returns the local path to the verified file.

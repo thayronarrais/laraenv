@@ -29,6 +29,8 @@ type PostSetupConfig struct {
 	// PHPExe is the absolute path to php.exe used to run artisan (migrate).
 	// Empty skips the migrate step.
 	PHPExe string
+	// OnDatabaseConfigured records ownership after provisioning and patching .env.
+	OnDatabaseConfigured func()
 }
 
 // PostSetupLaravel runs after composer has finished. It:
@@ -43,16 +45,21 @@ func PostSetupLaravel(ctx context.Context, cfg PostSetupConfig, projectName stri
 
 	// ---- Database ----
 	dbName := strings.ReplaceAll(projectName, "-", "_")
+	databaseConfigured := false
 	switch cfg.Database {
 	case "mysql":
 		emit(i18n.T("backend.projects.creatingMysqlDb", map[string]any{"name": dbName}))
 		if err := createMySQLDatabase(ctx, cfg.MySQLBin, dbName, emit); err != nil {
 			emit(i18n.T("backend.projects.warnGeneric", map[string]any{"error": err}))
+		} else {
+			databaseConfigured = true
 		}
 	case "postgres":
 		emit(i18n.T("backend.projects.creatingPostgresDb", map[string]any{"name": dbName}))
 		if err := createPostgresDatabase(ctx, cfg.PostgresBin, dbName, emit); err != nil {
 			emit(i18n.T("backend.projects.warnGeneric", map[string]any{"error": err}))
+		} else {
+			databaseConfigured = true
 		}
 	default:
 		emit(i18n.T("backend.projects.noDatabaseInStack", nil))
@@ -63,6 +70,9 @@ func PostSetupLaravel(ctx context.Context, cfg PostSetupConfig, projectName stri
 		emit(i18n.T("backend.projects.envPatchFailedWarn", map[string]any{"error": err}))
 	} else {
 		emit(i18n.T("backend.projects.envUpdated", nil))
+		if databaseConfigured && cfg.OnDatabaseConfigured != nil {
+			cfg.OnDatabaseConfigured()
+		}
 	}
 
 	// ---- migrate + seed ----

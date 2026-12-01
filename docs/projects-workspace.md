@@ -2,15 +2,27 @@
 
 A página **Projetos** reúne os sites locais em uma lista compacta e mostra as ferramentas do projeto selecionado em um painel de detalhes. Cada linha informa o nome, o caminho, a stack e as tags do projeto. Os botões da linha executam seus atalhos preferidos; selecionar a linha abre seus detalhes.
 
+## Workspaces
+
+Em **Novo workspace**, crie grupos como “Clientes” ou “Pessoal”. Cada projeto pode pertencer a um workspace e ter várias tags. Arraste um projeto para o cabeçalho de destino ou use o seletor da linha. **Sem grupo** reúne os projetos sem workspace.
+
+Clique no cabeçalho para recolher o grupo. Você pode reordenar os workspaces, renomeá-los ou excluí-los. Ao excluir um workspace, seus projetos passam para **Sem grupo**. O LaraEnv guarda a organização em `config.json` e mostra o nome do workspace ao lado do projeto na Central de Comandos.
+
 ## Busca, tags e páginas
 
-Use a busca para encontrar projetos pelo nome, pelo caminho ou pelas tags. O filtro **Tags de clientes** é a principal forma de agrupar os projetos e mostra a quantidade de projetos associada a cada tag. **Todas as tags** inclui todos os projetos; **Sem tags** mostra os que ainda não receberam uma tag. Também é possível buscar uma tag no seletor ou usar uma tag da lista como filtro.
+Use a busca para encontrar projetos pelo nome, pelo caminho ou pelas tags. O filtro **Tags de clientes** mostra a quantidade de projetos associada a cada tag. **Todas as tags** inclui todos os projetos; **Sem tags** mostra os que ainda não receberam uma tag. Também é possível buscar uma tag no seletor ou usar uma tag da lista como filtro.
 
-A busca e o filtro de tag podem ser combinados. **Limpar filtros** volta à lista completa. Quando nenhum projeto corresponde aos filtros, a página informa que não há resultados.
+A busca pode ser combinada com os filtros de workspace e de tag. **Limpar filtros** volta à lista completa. Quando nenhum projeto corresponde aos filtros, a página informa que não há resultados.
 
 A lista mostra 10 projetos por página por padrão, com opções de 20 ou 50 em **Projetos por página**. A paginação informa o intervalo visível, o total de resultados e a página atual. Ao mudar a busca, o filtro ou a quantidade por página, a lista ajusta a paginação. Se uma atualização ou exclusão reduzir o número de páginas, a página atual também é ajustada.
 
 O painel acompanha apenas um projeto visível na página atual. Se uma mudança de filtro ou de página tirar o projeto selecionado da lista visível, a seleção é limpa. O mesmo acontece quando o projeto deixa de existir após uma atualização ou exclusão.
+
+## Comandos de framework
+
+Abra **Comandos** na linha de um projeto para ver as ações disponíveis. O LaraEnv oferece comandos Artisan em projetos Laravel e comandos WP-CLI quando o executável está disponível em projetos WordPress. Os scripts `build` e `dev` aparecem quando existem no `package.json`. **dev** usa o servidor de desenvolvimento gerenciado pelo LaraEnv.
+
+Fixe até dois comandos para executá-los diretamente da lista. Em **Adicionar comando personalizado**, escolha como acompanhar a execução: **Mostrar saída**, **Avisar ao concluir**, **Mostrar links** ou **Abrir terminal**. A opção **Confirmar antes de executar** pede confirmação a cada uso. O comando Laravel `migrate:fresh --seed` sempre pede confirmação antes de apagar as tabelas. A Central de Comandos oferece as mesmas ações ao digitar o nome do projeto seguido de um espaço.
 
 ## Atalhos da lista e tema
 
@@ -33,6 +45,12 @@ As ações já disponíveis continuam no painel e nos seus menus:
 - Criar novos projetos e excluir projetos pelas ações existentes.
 
 Em janelas largas, a lista e os detalhes aparecem lado a lado. Em janelas mais estreitas, como 900 ou 720 pixels de largura, os detalhes aparecem sobre a lista. Use **Fechar detalhes do projeto** ou **Escape** para fechar esse painel. O foco permanece no painel enquanto ele está aberto e retorna à lista ao fechar.
+
+## Editar arquivos de ambiente
+
+Em **Projetos**, selecione um projeto e abra a aba **Env**. Escolha um arquivo `.env` ou `.env.*` na raiz do projeto. O editor aceita arquivos de texto UTF-8 de até 1 MiB e indica quais chaves de `.env.example` faltam no arquivo selecionado. No `.env`, ele também marca as chaves que o LaraEnv pode atualizar, como `APP_URL` e, nos projetos em que o LaraEnv registrou a criação do banco, as configurações de conexão.
+
+Marque **Fazer backup antes de salvar** para guardar a versão anterior em `backups\<projeto>\env\`, dentro da pasta de configuração do LaraEnv. Para recuperá-la, escolha a cópia em **Backups**, clique em **Restaurar backup** e confirme a substituição do arquivo. Se outro programa alterar o arquivo enquanto você edita, use **Comparar com o disco** para conferir as diferenças.
 
 ## Compartilhar um projeto para teste
 

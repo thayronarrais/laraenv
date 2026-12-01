@@ -27,10 +27,7 @@ func runWatcher(t *testing.T, watcher *Watcher) (chan watcherEvent, context.Canc
 	}()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		watcher.mu.Lock()
-		ready := watcher.fw != nil
-		watcher.mu.Unlock()
-		if ready {
+		if watcher.Running() {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -43,6 +40,9 @@ func runWatcher(t *testing.T, watcher *Watcher) (chan watcherEvent, context.Canc
 		cancel()
 		select {
 		case err := <-done:
+			if watcher.Running() {
+				t.Error("watcher reported running after shutdown")
+			}
 			if err != nil {
 				t.Errorf("watcher stopped with %v", err)
 			}

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => ({ mounts: 0, unmounts: 0, documentMounts: 0, documentUnmounts: 0, terminalProps: {} as any, filesProps: {} as any, documentProps: {} as any, controller: null as any, auto: {} as any, events: new Map<string, (value:any) => void>(), load: vi.fn(), saveLayout: vi.fn(), detached: false, bar: false, resize: null as any, paletteHotkey: "" }));
 vi.mock('../../../../wailsjs/go/main/App', () => ({
- CloudStatus: async () => ({}), GetAgentSessionsEnabled: async () => false, SetAgentSessionsEnabled: vi.fn(), GetDetachedSeed: async () => '', IsDetachedWindow: async () => mock.detached, IsCommandBar: async () => mock.bar, SendCommandIntent: vi.fn(), QuitApp: vi.fn(),
+ ListFrameworkCommands: async () => ({}), CloudStatus: async () => ({}), GetAgentSessionsEnabled: async () => false, SetAgentSessionsEnabled: vi.fn(), GetDetachedSeed: async () => '', IsDetachedWindow: async () => mock.detached, IsCommandBar: async () => mock.bar, SendCommandIntent: vi.fn(), QuitApp: vi.fn(),
  SetDocumentWorkspaceState: async () => {}, ResolveDocumentShutdown: async () => {},
 }));
 vi.mock('../../../../wailsjs/runtime', () => ({ EventsOn: (key:string, cb:any) => { mock.events.set(key, cb); return () => mock.events.delete(key); }, WindowToggleMaximise: vi.fn() }));

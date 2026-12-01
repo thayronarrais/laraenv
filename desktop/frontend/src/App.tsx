@@ -5,7 +5,7 @@ import { Bot, TerminalSquare, ScrollText, Network, PanelLeftClose, PanelLeftOpen
 import Sidebar, { Page } from "./components/Sidebar";
 import WindowControls from "./components/WindowControls";
 import Dashboard from "./pages/Dashboard";
-import Downloads from "./pages/Downloads";
+import Downloads, { type DownloadRequest } from "./pages/Downloads";
 import Projects from "./pages/Projects";
 import SSH from "./pages/SSH";
 import Settings, { Tab as SettingsTab } from "./pages/Settings";
@@ -33,6 +33,8 @@ import { useGitReviews } from "./components/sourcecontrol/useGitReviews";
 import { useStageDocuments } from "./components/sourcecontrol/useStageDocuments";
 import { StageDirtyDialog } from "./components/sourcecontrol/StageDirtyDialog";
 import CommandPalette from "./components/CommandPalette";
+import { FrameworkCommandsProvider, useFrameworkCatalog, useFrameworkRunner } from "./frameworkCommands/FrameworkCommands";
+import { frameworkPaletteCommands } from "./frameworkCommands/palette";
 import { useCommandCenter } from "./commandCenter/useCommandCenter";
 import { matchesHotkey } from "./commandCenter/hotkeys";
 import type { CommandContext, CommandIntent } from "./commandCenter/types";
@@ -85,6 +87,9 @@ function CommandBarWindow() {
   };
   const { commands, projects, sshHosts, agentProviders, getProjectCommands, ensureProjectCommands, launchAgent } = useCommandCenter(ctx);
 
+  const { catalog } = useFrameworkCatalog();
+  const framework = frameworkPaletteCommands(catalog, projects, noop);
+
   const pick = async (intent: CommandIntent | undefined, alt: boolean) => {
     if (intent) {
       // Enter = native external terminal; Shift+Enter (alt) = in-app xterm.js.
@@ -117,8 +122,8 @@ function CommandBarWindow() {
       <CommandPalette
         bar
         open
-        commands={commands}
-        launcher={{ projects, sshHosts, agentProviders, getProjectCommands, ensureProjectCommands, runInTerminal: noop, openSSH: noop, launchAgent, t }}
+        commands={[...commands, ...framework]}
+        launcher={{ framework, projects, sshHosts, agentProviders, getProjectCommands, ensureProjectCommands, runInTerminal: noop, openSSH: noop, launchAgent, t }}
         onClose={() => QuitApp()}
         onPick={pick}
       />
@@ -264,7 +269,7 @@ function DetachedTerminalWindow() {
 function MainApp() {
   const t = useT();
   const [page, setPage] = useState<Page>("dashboard");
-  const [runtimeDownloadRequest, setRuntimeDownloadRequest] = useState<{seq:number;kind:"php"|"nodejs";version?:string}>();
+  const [runtimeDownloadRequest, setRuntimeDownloadRequest] = useState<DownloadRequest>();
   const openRuntimeDownloads = (kind: "php"|"nodejs", version?: string) => {
     setRuntimeDownloadRequest(previous => ({seq:(previous?.seq ?? 0)+1,kind,version}));
     setPage("downloads");
@@ -378,9 +383,11 @@ function MainApp() {
     cloudStatusRevision.current++;
     setCloudStatus(next);
   };
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | undefined>(undefined);
+  const [settingsRequest, setSettingsRequest] = useState<{ tab: SettingsTab; seq: number }>();
   const [scrollToPlan, setScrollToPlan] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
+  const [logService, setLogService] = useState<string>();
+  const [dashboardProject, setDashboardProject] = useState<{ name: string; seq: number }>();
   const [portsOpen, setPortsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newProjectReq, setNewProjectReq] = useState<{ seq: number; kind?: string } | null>(null);
@@ -388,6 +395,32 @@ function MainApp() {
   const [agentFeatureSaving, setAgentFeatureSaving] = useState(false);
   const [agentAutoSwitch, setAgentAutoSwitch] = useState(initialAgentAutoSwitch);
   const seqRef = useRef(0);
+  const setSettingsInitialTab = (tab: SettingsTab) => setSettingsRequest({ tab, seq: ++seqRef.current });
+
+  const navigateFromDashboard = (destination: string, target: string) => {
+    if (actionsBlocked()) return;
+    switch (destination) {
+      case "projects":
+        setDashboardProject({ name: target, seq: ++seqRef.current });
+        setPage("projects");
+        break;
+      case "services":
+        setLogService(target);
+        setLogsOpen(true);
+        break;
+      case "updates":
+        setSettingsInitialTab("updates");
+        setPage("settings");
+        break;
+      case "php":
+        openRuntimeDownloads("php", target || undefined);
+        break;
+      case "downloads":
+        setRuntimeDownloadRequest({ seq: ++seqRef.current, kind: "server" });
+        setPage("downloads");
+        break;
+    }
+  };
 
   useEffect(() => {
     const revision = cloudStatusRevision.current;
@@ -428,12 +461,12 @@ function MainApp() {
   };
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flash = (msg: string) => {
+  const flash = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     // Longer messages (validation errors etc.) need more reading time.
     toastTimer.current = setTimeout(() => setToast(null), Math.min(7000, Math.max(2800, msg.length * 55)));
-  };
+  }, []);
 
   // From Projects → open a project-scoped tab on the Terminal page.
   const requestProjectTerminal = (name: string, terminalKind?: string) => {
@@ -548,6 +581,13 @@ function MainApp() {
     setPage("cron");
   };
 
+  const frameworkCatalog = useFrameworkCatalog();
+  const refreshFrameworkCatalog = frameworkCatalog.refresh;
+  useEffect(() => {
+    if (paletteOpen) void refreshFrameworkCatalog().catch(error => flash(String(error)));
+  }, [paletteOpen, refreshFrameworkCatalog, flash]);
+  const frameworkRunner = useFrameworkRunner(flash, requestProjectCommand);
+
   // ----- Command Center wiring -----
   // The capabilities the palette / built-in commands invoke. MainApp owns
   // navigation, terminal open-requests and toasts.
@@ -573,6 +613,11 @@ function MainApp() {
     },
     openSSH: (host) => requestSSHTerminal(host),
     flash: (m) => flash(m),
+    runFrameworkCommand: (project, id) => {
+      const command = frameworkCatalog.catalog[project]?.find(item => item.id === id);
+      if (command) void frameworkRunner.run(project, command);
+      else flash(t("errors.frameworkCommands.notFound"));
+    },
     openTerminals,
     focusTerminal: (terminalId) => {
       seqRef.current += 1;
@@ -595,6 +640,7 @@ function MainApp() {
     commands, customCommands, paletteHotkey, reload: reloadCommands, runIntent,
     projects, sshHosts, agentProviders, getProjectCommands, ensureProjectCommands, launchAgent,
   } = useCommandCenter(cmdCtx);
+  const framework = frameworkPaletteCommands(frameworkCatalog.catalog, projects, frameworkRunner.run);
 
   // Global keybindings: the (rebindable) palette key toggles the palette; each
   // custom command's optional hotkey runs it. Custom hotkeys are ignored while
@@ -609,7 +655,7 @@ function MainApp() {
         if (!(e.target instanceof Element) || !e.target.closest('[role="dialog"]')) { e.preventDefault(); e.stopPropagation(); }
         return;
       }
-      if (document.querySelector('[data-command-hotkey-capture="true"]')) return;
+      if (document.querySelector('[data-command-hotkey-capture="true"], [data-framework-output][open], [data-dialog-backdrop]')) return;
       if (activeSurface === "documents" && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") return;
       if (matchesHotkey(e, paletteHotkey)) {
         e.preventDefault();
@@ -690,14 +736,16 @@ function MainApp() {
         <WindowControls />
       </div>
 
+      {frameworkRunner.dialog}
       <StageDirtyDialog decision={stage.decision} onChoose={stage.choose} />
       <DocumentCloseDialog decision={documents.decision} onDecision={documents.resolveDecision} onClaimDocuments={claimDocuments} />
-      <ServiceLogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
+      <ServiceLogsModal open={logsOpen} initialService={logService} onClose={() => { setLogsOpen(false); setLogService(undefined); }} />
       <PortsModal open={portsOpen} onClose={() => setPortsOpen(false)} />
       <CommandPalette
         open={paletteOpen}
-        commands={commands}
+        commands={[...commands, ...framework]}
         launcher={{
+          framework,
           projects,
           sshHosts,
           agentProviders,
@@ -723,10 +771,12 @@ function MainApp() {
         />
         <main className="flex-1 min-w-0 relative">
           <div className="absolute inset-0" style={{ display: page === "dashboard" ? "block" : "none" }}>
-            <Dashboard flash={flash} />
+            <Dashboard flash={flash} active={page === "dashboard"} onNavigate={navigateFromDashboard} />
           </div>
           <div className="absolute inset-0" style={{ display: page === "projects" ? "block" : "none" }}>
-            <Projects flash={flash} onOpenRuntimeDownloads={openRuntimeDownloads} onOpenLocalHttps={goToLocalHttps} onOpenTerminal={requestProjectTerminal} onRunCommand={requestProjectCommand} onOpenAgent={requestAgentTerminal} onOpenCron={requestProjectCron} openNewProject={newProjectReq ?? undefined} agentSessionsEnabled={agentSessionsEnabled} />
+            <FrameworkCommandsProvider value={{ ...frameworkCatalog, run: frameworkRunner.run }}>
+              <Projects flash={flash} openProject={dashboardProject} onOpenRuntimeDownloads={openRuntimeDownloads} onOpenLocalHttps={goToLocalHttps} onOpenTerminal={requestProjectTerminal} onRunCommand={requestProjectCommand} onOpenAgent={requestAgentTerminal} onOpenCron={requestProjectCron} openNewProject={newProjectReq ?? undefined} agentSessionsEnabled={agentSessionsEnabled} />
+            </FrameworkCommandsProvider>
           </div>
           <div className="absolute inset-0" style={{ display: page === "ssh" ? "block" : "none" }}>
             <SSH flash={flash} onConnect={requestSSHTerminal} />
@@ -744,7 +794,8 @@ function MainApp() {
             <Settings
               flash={flash}
               onUpdateAvailabilityChange={setUpdateAvail}
-              initialTab={settingsInitialTab}
+              initialTab={settingsRequest?.tab}
+              tabRequestSeq={settingsRequest?.seq}
               scrollToPlan={scrollToPlan}
               onConsumed={() => setScrollToPlan(false)}
               onStatusChange={updateCloudStatus}

@@ -124,13 +124,7 @@ func (a *App) doctorVhostChecks(p projects.Project) ([]sitedoctor.VhostCheck, []
 	var checks []sitedoctor.VhostCheck
 	var hosts []string
 	fpm := map[string]string{}
-	proxy := p.ProxyPort
-	if a.devsrv != nil {
-		if status := a.devsrv.Status(p.Name); status.Running && status.Port > 0 {
-			proxy = status.Port
-		}
-	}
-	appendRoute := func(folder, host, path string, proxyPort int, useMain bool) {
+	a.visitProjectWebRoutes(p, func(folder, host, path string, proxyPort int, useMain bool) {
 		det := projects.Detect(path)
 		phpRuntime := p.PhpRuntime
 		if !useMain {
@@ -164,7 +158,7 @@ func (a *App) doctorVhostChecks(p projects.Project) ([]sitedoctor.VhostCheck, []
 			checks = append(checks, sitedoctor.VhostCheck{Path: a.caddy.VhostPath(folder), Expected: expected})
 		}
 		hosts = append(hosts, host)
-		if proxyPort == 0 && phpRuntime.Version != "" && (det.Kind == projects.KindLaravel || det.Kind == projects.KindWordPress || mcpDiagnosticRegularFile(filepath.Join(det.DocRoot, "index.php"))) {
+		if phpRuntime.Version != "" && usesProjectPHPPool(det, proxyPort) {
 			status := "stopped"
 			if a.services != nil {
 				status = a.services.Status("php-fpm:" + phpRuntime.Version)
@@ -174,6 +168,22 @@ func (a *App) doctorVhostChecks(p projects.Project) ([]sitedoctor.VhostCheck, []
 			}
 			fpm[phpRuntime.Version] = status
 		}
+	})
+	return checks, hosts, fpm
+}
+
+func usesProjectPHPPool(det projects.Detection, proxyPort int) bool {
+	return proxyPort == 0 && (det.Kind == projects.KindLaravel || det.Kind == projects.KindWordPress || mcpDiagnosticRegularFile(filepath.Join(det.DocRoot, "index.php")))
+}
+
+// Visit the same serving routes in Doctor and in the dashboard health check,
+// without creating route metadata just to observe the current configuration.
+func (a *App) visitProjectWebRoutes(p projects.Project, visit func(folder, host, path string, proxyPort int, useMain bool)) {
+	proxy := p.ProxyPort
+	if a.devsrv != nil {
+		if status := a.devsrv.Status(p.Name); status.Running && status.Port > 0 {
+			proxy = status.Port
+		}
 	}
 	if a.routes != nil {
 		if routes := a.routes.Stored(p.Name); routesNeedManagedApply(routes, p.Path) {
@@ -182,9 +192,9 @@ func (a *App) doctorVhostChecks(p projects.Project) ([]sitedoctor.VhostCheck, []
 				if route.TargetKind == projectroutes.TargetMainCheckout && proxy > 0 {
 					routeProxy = proxy
 				}
-				appendRoute(routeFolder(p.Name, route), route.Hostname, route.TargetPath, routeProxy, false)
+				visit(routeFolder(p.Name, route), route.Hostname, route.TargetPath, routeProxy, false)
 			}
-			return checks, hosts, fpm
+			return
 		}
 	}
 	parsed, _ := url.Parse(p.URL)
@@ -192,8 +202,7 @@ func (a *App) doctorVhostChecks(p projects.Project) ([]sitedoctor.VhostCheck, []
 	if parsed != nil && parsed.Hostname() != "" {
 		host = parsed.Hostname()
 	}
-	appendRoute(p.Name, host, p.Path, proxy, true)
-	return checks, hosts, fpm
+	visit(p.Name, host, p.Path, proxy, true)
 }
 
 func doctorDatabaseExecutor(p projects.Project, phpExe string, progress func(string)) sitedoctor.DBExecutor {

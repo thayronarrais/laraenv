@@ -267,6 +267,10 @@ export const SCENARIOS = [
     state: {},
     navigate: async () => {},
     ready: "local dev, simplified",
+    verify: async page => {
+      await assertVisible(page.getByRole("button", { name: /System health.*Healthy/i }), "system health indicator");
+      await assertVisible(page.getByRole("button", { name: /Started nginx/ }), "recent service activity");
+    },
   },
   {
     id: "projects",
