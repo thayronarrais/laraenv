@@ -132,6 +132,7 @@ function CommandBarWindow() {
 }
 
 function DetachedTerminalWindow() {
+  const [transferSlot, setTransferSlot] = useState<HTMLDivElement | null>(null);
   const t = useT();
   const [seed, setSeed] = useState<string | null>(null);
   const [navigatorVisible, setNavigatorVisible] = useState(initialAgentNavigatorVisibility);
@@ -225,7 +226,10 @@ function DetachedTerminalWindow() {
           </button>
           <TerminalSquare className="h-3.5 w-3.5" /> LaraEnv · {t("terminal.app.terminalLabel")}
         </div>
-        <span className="pr-3 text-[11px] text-white/50">{t("terminal.app.detachedWindowBadge")}</span>
+        <div className="flex items-center">
+          <div ref={setTransferSlot} />
+          <span className="pr-3 text-[11px] text-white/50">{t("terminal.app.detachedWindowBadge")}</span>
+        </div>
       </div>
       {toast && <div className="pointer-events-none fixed right-3 top-10 z-[100] max-w-[420px] rounded-md border border-accent/50 bg-[#151515] px-4 py-2 text-xs text-accent2 shadow-2xl">{toast}</div>}
       <div className="flex min-h-0 flex-1" {...(agentMap.openSessionId ? {inert: ""} : {})}>
@@ -249,6 +253,7 @@ function DetachedTerminalWindow() {
         <div className="min-w-0 flex-1">
           <TerminalWorkspace
             detached
+            transferSlot={transferSlot}
             detachedSeed={seed}
             activeSurface={agentMap.openSessionId ? "navigator" : "terminal"}
             onOpenTerminalsChange={setOpenTerminals}
@@ -267,6 +272,7 @@ function DetachedTerminalWindow() {
 }
 
 function MainApp() {
+  const [transferSlot, setTransferSlot] = useState<HTMLDivElement | null>(null);
   const t = useT();
   const [page, setPage] = useState<Page>("dashboard");
   const [runtimeDownloadRequest, setRuntimeDownloadRequest] = useState<DownloadRequest>();
@@ -712,6 +718,7 @@ function MainApp() {
           </div>,
           document.body,
         )}
+        <div ref={setTransferSlot} />
         {agentSessionsEnabled && <NotificationBell onOpenSession={focusAgentTerminalByID} onOpenAgents={() => { updateNavigation({ sidebarVisible: true, sidebarTab: "agents" }); setPage("terminal"); }} flash={flash} />}
         <button
           type="button"
@@ -837,6 +844,7 @@ function MainApp() {
                   <div className="flex min-h-0 flex-1">
                     <div data-testid="terminal-surface" className="min-w-0 flex-1" style={{ display: compact && documents.visible && compactView === "documents" ? "none" : "block" }}>
                       <TerminalWorkspace
+                        transferSlot={transferSlot}
                         openRequest={openRequest}
                         focusAgentRequest={agentFocusRequest}
                         focusTerminalRequest={terminalFocusRequest}

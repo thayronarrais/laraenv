@@ -5,6 +5,7 @@
 // same { openRequest, flash } props.
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Plus, ChevronDown, TerminalSquare } from "lucide-react";
 // @ts-ignore
 import {
@@ -17,6 +18,9 @@ import {
 // @ts-ignore
 import { EventsOn, EventsOff, Quit } from "../../../wailsjs/runtime";
 import SFTPModal from "../SFTPModal";
+import { SFTPTransferButton } from "../SFTPTransferList";
+import { createSFTPTransfers } from "../sftpTransfers";
+import { useDialogs } from "../dialogs/DialogProvider";
 import PortalMenu from "../PortalMenu";
 import TerminalGroup, { type GroupApi } from "./TerminalGroup";
 import { workspaceReducer, emptyWorkspace } from "./workspaceReducer";
@@ -41,6 +45,7 @@ const newTabId = () => `tab-${rand()}`;
 const newGroupId = () => `grp-${rand()}`;
 
 export default function TerminalWorkspace({
+  transferSlot,
   openRequest,
   focusAgentRequest,
   focusTerminalRequest,
@@ -56,6 +61,7 @@ export default function TerminalWorkspace({
   detachedSeed,
   active = false,
 }: {
+  transferSlot?: HTMLElement | null;
   openRequest?: OpenProjectRequest | null;
   focusAgentRequest?: { sessionId: string; seq: number } | null;
   focusTerminalRequest?: TerminalFocusRequest | null;
@@ -84,6 +90,9 @@ export default function TerminalWorkspace({
   const [nodeVersions, setNodeVersions] = useState<RuntimeVersion[]>([]);
   const [preview, setPreview] = useState<SnapState>(null);
   const [sftpFor, setSftpFor] = useState<{ termId: string; label: string } | null>(null);
+  const [transfers] = useState(createSFTPTransfers);
+  useEffect(() => () => transfers.dispose(), [transfers]);
+  const dialogs = useDialogs();
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 1000, h: 600 });
   const [emptyPickerOpen, setEmptyPickerOpen] = useState(false);
   const [windowFocused, setWindowFocused] = useState(document.hasFocus());
@@ -310,6 +319,18 @@ export default function TerminalWorkspace({
   const makeLeaf = (id: string, label: string, kind: string, spawn: Leaf["spawn"], status: Leaf["status"]): Leaf =>
     ({ type: "leaf", id, label, kind, status, spawn });
 
+  // Closing a terminal, including moving it to another OS window, tears
+  // down its SSH connection. Hiding the file manager never does.
+  const confirmInterrupt = useCallback((leaves: Leaf[]) => {
+    if (!leaves.some(leaf => transfers.hasActive(leaf.id))) return true;
+    return dialogs.confirm({
+      title: tt("ssh.sftp.transfers.interruptTitle"),
+      message: tt("ssh.sftp.transfers.interruptMessage"),
+      confirmLabel: tt("ssh.sftp.transfers.interruptAction"),
+      danger: true,
+    });
+  }, [dialogs, transfers, tt]);
+
   const stopLeaves = async (leaves: Leaf[]) => {
     for (const l of leaves) {
       if (l.status !== "pending" && l.status !== "error") {
@@ -340,6 +361,7 @@ export default function TerminalWorkspace({
     const g = wsRef.current.groups.find((x) => x.id === groupId);
     if (!g) return;
     const leaves = g.tabs.flatMap((tab) => allLeaves(tab.tree));
+    if (!await confirmInterrupt(leaves)) return;
     await stopLeaves(leaves.filter((leaf) => leaf.spawn.kind === "agent"));
     try { await DetachWorkspace(seedFromGroup(g, g.tabs)); } catch (e) { console.error(e); flash?.(tt("terminal.workspace.detachFailed", { error: String(e) })); return; }
     await stopLeaves(leaves.filter((leaf) => leaf.spawn.kind !== "agent"));
@@ -351,6 +373,7 @@ export default function TerminalWorkspace({
     const t = g?.tabs.find((x) => x.tabId === tabId);
     if (!g || !t) return;
     const leaves = allLeaves(t.tree);
+    if (!await confirmInterrupt(leaves)) return;
     await stopLeaves(leaves.filter((leaf) => leaf.spawn.kind === "agent"));
     try { await DetachWorkspace(seedFromGroup(g, [t])); } catch (e) { console.error(e); flash?.(tt("terminal.workspace.detachFailed", { error: String(e) })); return; }
     await stopLeaves(leaves.filter((leaf) => leaf.spawn.kind !== "agent"));
@@ -364,6 +387,7 @@ export default function TerminalWorkspace({
   const attachGroupToMain = async (groupId: string) => {
     const g = wsRef.current.groups.find((x) => x.id === groupId);
     if (!g) return;
+    if (!await confirmInterrupt(g.tabs.flatMap(tab => allLeaves(tab.tree)))) return;
     try { await SendTerminalAttach(seedFromGroup(g, g.tabs)); } catch (e) { console.error(e); return; }
     for (const t of g.tabs) await stopLeaves(allLeaves(t.tree));
     dispatch({ type: "CLOSE_GROUP", groupId });
@@ -463,17 +487,30 @@ export default function TerminalWorkspace({
     setActiveTab: (groupId, tabId) => dispatch({ type: "SET_ACTIVE_TAB", groupId, tabId }),
     renameTab: (groupId, tabId, label) => dispatch({ type: "RENAME_TAB", groupId, tabId, label }),
 
+    closeGroup: async groupId => {
+      const g = wsRef.current.groups.find(group => group.id === groupId);
+      if (!g) return;
+      const leaves = g.tabs.flatMap(tab => allLeaves(tab.tree));
+      if (!await confirmInterrupt(leaves)) return;
+      await stopLeaves(leaves);
+      dispatch({ type: "CLOSE_GROUP", groupId });
+    },
+
     closeTab: async (groupId, tabId) => {
       const g = wsRef.current.groups.find((x) => x.id === groupId);
       const t = g?.tabs.find((x) => x.tabId === tabId);
-      if (t) await stopLeaves(allLeaves(t.tree));
+      if (!t) return;
+      const leaves = allLeaves(t.tree);
+      if (!await confirmInterrupt(leaves)) return;
+      await stopLeaves(leaves);
       dispatch({ type: "CLOSE_TAB", groupId, tabId });
     },
 
-    closePane: async (groupId, tabId, leafId) => {
+    closePane: async (groupId, tabId, leafId, exited) => {
       const g = wsRef.current.groups.find((x) => x.id === groupId);
       const t = g?.tabs.find((x) => x.tabId === tabId);
       const l = t && findLeaf(t.tree, leafId);
+      if (l && !exited && !await confirmInterrupt([l])) return;
       if (l) await stopLeaves([l]);
       dispatch({ type: "CLOSE_PANE", groupId, tabId, leafId });
     },
@@ -588,13 +625,13 @@ export default function TerminalWorkspace({
     attachToMain: detached ? (groupId: string) => { void attachGroupToMain(groupId); } : undefined,
     phpVersions,
     nodeVersions,
-  }), [resolveDefaultKind, detached, phpVersions, nodeVersions]);
+  }), [resolveDefaultKind, detached, phpVersions, nodeVersions, confirmInterrupt]);
 
   // ----- terminal hotkeys: Ctrl+T (new tab), Ctrl+W (close tab) -----
   // Only active while the terminal canvas is the visible page (or in a detached
   // satellite window, where the terminal is always the focus).
   useEffect(() => {
-    if (!hydrated || (!active && !detached) || activeSurface !== "terminal") return;
+    if (!hydrated || sftpFor || (!active && !detached) || activeSurface !== "terminal") return;
     const handler = (e: KeyboardEvent) => {
       const action = terminalHotkey(e, isTypingInFormField(e.target));
       if (!action) return;
@@ -617,7 +654,7 @@ export default function TerminalWorkspace({
     document.addEventListener("keydown", handler, true);
     return () => document.removeEventListener("keydown", handler, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, activeSurface, detached, api, hydrated]);
+  }, [active, activeSurface, detached, api, hydrated, sftpFor]);
 
   // Main window: receive groups re-attached from detached windows.
   useEffect(() => {
@@ -1001,8 +1038,15 @@ export default function TerminalWorkspace({
         ))}
       </div>
 
+      {transferSlot && createPortal(
+        <SFTPTransferButton transfers={transfers}
+          canOpen={id => openTerminals.some(term => term.terminalId === id)}
+          onOpen={item => setSftpFor({ termId: item.termId, label: item.hostLabel })} />,
+        transferSlot,
+      )}
       {sftpFor && (
-        <SFTPModal open={true} termId={sftpFor.termId} hostLabel={sftpFor.label} onClose={() => setSftpFor(null)} />
+        <SFTPModal key={sftpFor.termId} open={true} termId={sftpFor.termId} hostLabel={sftpFor.label}
+          transfers={transfers} onClose={() => setSftpFor(null)} />
       )}
     </div>
   );

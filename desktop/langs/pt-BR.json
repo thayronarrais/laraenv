@@ -2305,6 +2305,21 @@
         "heading": "Transferências",
         "uploadLabel": "↑ envio",
         "downloadLabel": "↓ download",
+        "background": "Continuar em segundo plano",
+        "backgroundHint": "Você pode fechar o gerenciador de arquivos. Mantenha o LaraEnv e a sessão SSH abertos.",
+        "openHost": "Abrir SFTP de {{host}}",
+        "active": {
+          "one": "{{count}} em andamento",
+          "many": "{{count}} em andamento",
+          "other": "{{count}} em andamento"
+        },
+        "completed": "Concluída",
+        "cancelled": "Cancelada",
+        "failed": "Falha",
+        "clearFinished": "Limpar finalizadas",
+        "interruptTitle": "Interromper transferências SFTP?",
+        "interruptMessage": "Esta ação encerra a sessão SSH e interrompe as transferências em andamento. Os arquivos podem ficar incompletos.",
+        "interruptAction": "Interromper e continuar",
         "dismissTooltip": "dispensar"
       },
       "editor": {

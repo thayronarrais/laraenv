@@ -27,7 +27,7 @@ export default function PaneRenderer({
   isGroupFocused: boolean;
   focusRequest?: number;
   onFocus: (leafId: string, intent: FocusIntent) => void;
-  onClose: (leafId: string) => void;
+  onClose: (leafId: string, exited?: boolean) => void;
   onPaneDrop: PaneDropHandler;
   onError?: TerminalErrorHandler;
 }) {
@@ -98,7 +98,7 @@ function renderNode(
   isGroupFocused: boolean,
   focusRequest: number | undefined,
   onFocus: (leafId: string, intent: FocusIntent) => void,
-  onClose: (leafId: string) => void,
+  onClose: (leafId: string, exited?: boolean) => void,
   onPaneDrop: PaneDropHandler,
   onError: TerminalErrorHandler | undefined,
 ): JSX.Element {
@@ -113,7 +113,7 @@ function renderNode(
         isFocused={isTabActive && isGroupFocused && tab.activeLeafId === node.id}
         focusRequest={tab.activeLeafId === node.id ? focusRequest : undefined}
         onFocus={intent => onFocus(node.id, intent)}
-        onClose={() => onClose(node.id)}
+        onClose={exited => onClose(node.id, exited)}
         onPaneDrop={onPaneDrop}
         onError={onError}
       />
@@ -146,7 +146,7 @@ function PaneLeaf({
   isFocused: boolean;
   focusRequest?: number;
   onFocus: (intent: FocusIntent) => void;
-  onClose: () => void;
+  onClose: (exited?: boolean) => void;
   onPaneDrop: PaneDropHandler;
   onError?: TerminalErrorHandler;
 }) {
@@ -239,10 +239,8 @@ function PaneLeaf({
           onFocus={() => onFocus("passive")}
           onError={onError}
           ctrlBackspace={ctrlBackspaceSequence(leaf.kind)}
-          // A dead PTY closes its own pane, the same as the X button would:
-          // closePane drops the tab when it held the last pane, and the group
-          // when it held the last tab.
-          onExit={() => onClose()}
+          // A dead PTY can no longer be kept open by a confirmation dialog.
+          onExit={() => onClose(true)}
         />
       )}
     </div>

@@ -2274,6 +2274,19 @@
         "heading": "传输列表",
         "uploadLabel": "↑ 上传",
         "downloadLabel": "↓ 下载",
+        "background": "在后台继续",
+        "backgroundHint": "可以关闭文件管理器。请保持 LaraEnv 和 SSH 会话处于打开状态。",
+        "openHost": "打开 {{host}} 的 SFTP",
+        "active": {
+          "other": "{{count}} 项进行中"
+        },
+        "completed": "已完成",
+        "cancelled": "已取消",
+        "failed": "失败",
+        "clearFinished": "清除已结束的传输",
+        "interruptTitle": "中断 SFTP 传输？",
+        "interruptMessage": "此操作将关闭 SSH 会话并中断正在进行的传输。文件可能不完整。",
+        "interruptAction": "中断并继续",
         "dismissTooltip": "清除"
       },
       "editor": {

@@ -32,11 +32,12 @@ export type GroupApi = {
   previewSnap: (snap: SnapState) => void;
   setActiveTab: (groupId: string, tabId: string) => void;
   closeTab: (groupId: string, tabId: string) => void;
+  closeGroup: (groupId: string) => void;
   renameTab: (groupId: string, tabId: string, label: string) => void;
   addTab: (groupId: string, kind?: string) => void;
   focusPane: (groupId: string, tabId: string, leafId: string) => void;
   terminalError?: TerminalErrorHandler;
-  closePane: (groupId: string, tabId: string, leafId: string) => void;
+  closePane: (groupId: string, tabId: string, leafId: string, exited?: boolean) => void;
   splitActive: (groupId: string, tabId: string, direction: "horizontal" | "vertical", kind?: string) => void;
   onPaneDrop: (destGroupId: string, destTabId: string, targetLeafId: string, region: DropRegion, e: React.DragEvent) => void;
   onTabDropOnTab: (destGroupId: string, targetTabId: string, e: React.DragEvent) => void;
@@ -329,7 +330,7 @@ export default function TerminalGroup({
           <button onClick={() => api.setSnap(group.id, group.snap === "max" ? null : "max")} className="p-1 rounded hover:bg-white/10 text-white/70" title={group.snap === "max" ? tt("terminal.group.restoreTooltip") : tt("terminal.group.maximizeTooltip")}>
             {group.snap === "max" ? <Copy className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
           </button>
-          <button onClick={() => group.tabs.forEach((t) => api.closeTab(group.id, t.tabId))} className="p-1 rounded hover:bg-red-500/30 text-white/70 hover:text-red-200" title={tt("terminal.group.closeGroupTooltip")}><X className="w-3.5 h-3.5" /></button>
+          <button onClick={() => api.closeGroup(group.id)} className="p-1 rounded hover:bg-red-500/30 text-white/70 hover:text-red-200" title={tt("terminal.group.closeGroupTooltip")}><X className="w-3.5 h-3.5" /></button>
         </div>
       </div>
 
@@ -354,7 +355,7 @@ export default function TerminalGroup({
                 if (t.activeLeafId !== leafId) api.focusPane(group.id, t.tabId, leafId);
               }}
               onError={api.terminalError}
-              onClose={(leafId) => api.closePane(group.id, t.tabId, leafId)}
+              onClose={(leafId, exited) => api.closePane(group.id, t.tabId, leafId, exited)}
               onPaneDrop={(targetLeafId, region, e) => api.onPaneDrop(group.id, t.tabId, targetLeafId, region, e)}
             />
           </div>

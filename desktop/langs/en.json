@@ -2289,6 +2289,20 @@
         "heading": "Transfers",
         "uploadLabel": "↑ upload",
         "downloadLabel": "↓ download",
+        "background": "Continue in background",
+        "backgroundHint": "You can close the file manager. Keep LaraEnv and the SSH session open.",
+        "openHost": "Open SFTP for {{host}}",
+        "active": {
+          "one": "{{count}} active",
+          "other": "{{count}} active"
+        },
+        "completed": "Completed",
+        "cancelled": "Cancelled",
+        "failed": "Failed",
+        "clearFinished": "Clear finished transfers",
+        "interruptTitle": "Interrupt SFTP transfers?",
+        "interruptMessage": "This will close the SSH session and interrupt active transfers. Files may be incomplete.",
+        "interruptAction": "Interrupt and continue",
         "dismissTooltip": "dismiss"
       },
       "editor": {

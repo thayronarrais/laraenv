@@ -2321,6 +2321,22 @@
         "heading": "Передачи файлов",
         "uploadLabel": "↑ отправка",
         "downloadLabel": "↓ скачивание",
+        "background": "Продолжить в фоне",
+        "backgroundHint": "Файловый менеджер можно закрыть. Оставьте LaraEnv и сеанс SSH открытыми.",
+        "openHost": "Открыть SFTP для {{host}}",
+        "active": {
+          "one": "{{count}} в процессе",
+          "few": "{{count}} в процессе",
+          "many": "{{count}} в процессе",
+          "other": "{{count}} в процессе"
+        },
+        "completed": "Завершена",
+        "cancelled": "Отменена",
+        "failed": "Ошибка",
+        "clearFinished": "Убрать завершённые",
+        "interruptTitle": "Прервать передачу файлов по SFTP?",
+        "interruptMessage": "Сеанс SSH закроется, и текущие передачи прервутся. Файлы могут остаться неполными.",
+        "interruptAction": "Прервать и продолжить",
         "dismissTooltip": "скрыть"
       },
       "editor": {

@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"context"
 	"io"
 	"os"
 	"path"
@@ -29,23 +30,24 @@ type SFTPEntry struct {
 
 // SFTPProgress is the payload emitted on the "sftp:progress:<opId>" channel
 // throughout a transfer. Files: cumulative byte counters + per-file path.
-// Done/Error are only set on the terminal event of an op.
+// Done, Error and Cancelled are only set on the terminal event of an op.
 type SFTPProgress struct {
-	OpID    string `json:"opId"`
-	Bytes   int64  `json:"bytes"`   // bytes copied so far across all files
-	Total   int64  `json:"total"`   // total bytes for the whole op (-1 if unknown up front)
-	Current string `json:"current"` // path currently being transferred (POSIX/local)
-	Done    bool   `json:"done"`
-	Error   string `json:"error,omitempty"`
+	OpID      string `json:"opId"`
+	Bytes     int64  `json:"bytes"`   // bytes copied so far across all files
+	Total     int64  `json:"total"`   // total bytes for the whole op (-1 if unknown up front)
+	Current   string `json:"current"` // path currently being transferred (POSIX/local)
+	Done      bool   `json:"done"`
+	Error     string `json:"error,omitempty"`
+	Cancelled bool   `json:"cancelled,omitempty"`
 }
 
 // SFTPRegistry tracks one SFTP client per terminal id (lazy) and tracks
 // in-flight transfer ops so they can be cancelled.
 type SFTPRegistry struct {
 	mu      sync.Mutex
-	clients map[string]*sftp.Client     // termId -> live SFTP client
-	cancels map[string]*atomic.Bool     // opId -> cancel flag
-	watches map[string]*atomic.Bool     // sessionId -> stop flag for temp-file mtime poller
+	clients map[string]*sftp.Client // termId -> live SFTP client
+	cancels map[string]*atomic.Bool // opId -> cancel flag
+	watches map[string]*atomic.Bool // sessionId -> stop flag for temp-file mtime poller
 
 	// emit is called on every progress tick. Wired by the App layer to
 	// wruntime.EventsEmit so this package stays UI-agnostic.
@@ -220,7 +222,7 @@ func sortEntries(s []SFTPEntry) {
 
 // ===== Remote management =====
 
-func MkdirRemote(cli *sftp.Client, p string) error    { return cli.MkdirAll(p) }
+func MkdirRemote(cli *sftp.Client, p string) error         { return cli.MkdirAll(p) }
 func RenameRemote(cli *sftp.Client, from, to string) error { return cli.Rename(from, to) }
 
 // RemoveRemote deletes a file or recursively a directory.
@@ -259,6 +261,17 @@ func RemoveRemote(cli *sftp.Client, p string) error {
 // ===== Transfers =====
 
 const xferBuf = 64 * 1024
+
+// Only report cancellation when the copy actually stopped for that reason.
+// Keep the localized error for clients that only display the message.
+func transferFailure(err error, copied, total int64, current string) SFTPProgress {
+	p := SFTPProgress{Bytes: copied, Total: total, Current: current, Done: true, Error: err.Error()}
+	if err == context.Canceled {
+		p.Cancelled = true
+		p.Error = i18n.T("errors.ssh.transferCancelled", nil)
+	}
+	return p
+}
 
 // Upload streams localPath -> remotePath. If localPath is a directory, the
 // whole tree is recursively copied: contents land *inside* remotePath
@@ -325,7 +338,7 @@ func (r *SFTPRegistry) Upload(cli *sftp.Client, opID, localPath, remotePath stri
 		buf := make([]byte, xferBuf)
 		for {
 			if cancel.Load() {
-				return i18n.Errorf("errors.ssh.transferCancelled", nil)
+				return context.Canceled
 			}
 			n, rerr := src.Read(buf)
 			if n > 0 {
@@ -346,7 +359,7 @@ func (r *SFTPRegistry) Upload(cli *sftp.Client, opID, localPath, remotePath stri
 
 	if !info.IsDir() {
 		if err := copyFile(localPath, remotePath); err != nil {
-			emit(SFTPProgress{Bytes: copied, Total: total, Current: remotePath, Done: true, Error: err.Error()})
+			emit(transferFailure(err, copied, total, remotePath))
 			return
 		}
 		emit(SFTPProgress{Bytes: copied, Total: total, Current: remotePath, Done: true})
@@ -363,7 +376,7 @@ func (r *SFTPRegistry) Upload(cli *sftp.Client, opID, localPath, remotePath stri
 			return walkErr
 		}
 		if cancel.Load() {
-			return i18n.Errorf("errors.ssh.transferCancelled", nil)
+			return context.Canceled
 		}
 		rel, err := filepath.Rel(localPath, p)
 		if err != nil {
@@ -381,7 +394,7 @@ func (r *SFTPRegistry) Upload(cli *sftp.Client, opID, localPath, remotePath stri
 		return copyFile(p, target)
 	})
 	if werr != nil {
-		emit(SFTPProgress{Bytes: copied, Total: total, Done: true, Error: werr.Error()})
+		emit(transferFailure(werr, copied, total, ""))
 		return
 	}
 	emit(SFTPProgress{Bytes: copied, Total: total, Done: true})
@@ -449,7 +462,7 @@ func (r *SFTPRegistry) Download(cli *sftp.Client, opID, remotePath, localPath st
 		buf := make([]byte, xferBuf)
 		for {
 			if cancel.Load() {
-				return i18n.Errorf("errors.ssh.transferCancelled", nil)
+				return context.Canceled
 			}
 			n, rerr := src.Read(buf)
 			if n > 0 {
@@ -470,7 +483,7 @@ func (r *SFTPRegistry) Download(cli *sftp.Client, opID, remotePath, localPath st
 
 	if !rinfo.IsDir() {
 		if err := copyFile(remotePath, localPath); err != nil {
-			emit(SFTPProgress{Bytes: copied, Total: total, Current: localPath, Done: true, Error: err.Error()})
+			emit(transferFailure(err, copied, total, localPath))
 			return
 		}
 		emit(SFTPProgress{Bytes: copied, Total: total, Current: localPath, Done: true})
@@ -487,11 +500,7 @@ func (r *SFTPRegistry) Download(cli *sftp.Client, opID, remotePath, localPath st
 			continue
 		}
 		if cancel.Load() {
-			// Reuses errors.ssh.transferCancelled's text via i18n.T (this is a
-			// plain string field, not an error return) so this matches the
-			// other three cancellation sites in this file instead of being the
-			// one that renders "cancelled" untranslated next to them.
-			emit(SFTPProgress{Bytes: copied, Total: total, Done: true, Error: i18n.T("errors.ssh.transferCancelled", nil)})
+			emit(transferFailure(context.Canceled, copied, total, ""))
 			return
 		}
 		rel, err := relPosix(remotePath, w.Path())
@@ -511,7 +520,7 @@ func (r *SFTPRegistry) Download(cli *sftp.Client, opID, remotePath, localPath st
 			continue
 		}
 		if err := copyFile(w.Path(), target); err != nil {
-			emit(SFTPProgress{Bytes: copied, Total: total, Current: target, Done: true, Error: err.Error()})
+			emit(transferFailure(err, copied, total, target))
 			return
 		}
 	}

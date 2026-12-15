@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDialogs } from "./dialogs/DialogProvider";
 import { createPortal } from "react-dom";
 import clsx from "clsx";
@@ -10,13 +10,12 @@ import {
 import {
   SFTPOpen, SFTPListLocal, SFTPListRemote, SFTPHomeLocal,
   SFTPMkdirRemote, SFTPRenameRemote, SFTPRemoveRemote,
-  SFTPUpload, SFTPDownload, SFTPCancel,
   SFTPOpenExternal, SFTPCleanupTemp,
 } from "../../wailsjs/go/main/App";
 import SFTPFileEditorModal from "./SFTPFileEditorModal";
 import SFTPExternalEditSession, { ExternalSession } from "./SFTPExternalEditSession";
-// @ts-ignore
-import { EventsOn, EventsOff } from "../../wailsjs/runtime";
+import type { SFTPTransfers } from "./sftpTransfers";
+import { formatSize, SFTPTransferFooter } from "./SFTPTransferList";
 import { useT, useI18n } from "../lib/i18n";
 
 type Entry = {
@@ -32,24 +31,6 @@ type Side = "local" | "remote";
 
 // Persist last-visited paths per SSH session (keyed by termId) across open/close cycles.
 const sftpSessionPaths = new Map<string, { local: string; remote: string }>();
-
-type Transfer = {
-  opId: string;
-  direction: "upload" | "download";
-  label: string;
-  bytes: number;
-  total: number;
-  current: string;
-  done: boolean;
-  error?: string;
-};
-
-function formatSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
 
 // POSIX-style parent of a remote path. Local paths use the JS-side '..' helper.
 function remoteParent(p: string): string {
@@ -99,11 +80,12 @@ function basename(p: string, side: Side): string {
 }
 
 export default function SFTPModal({
-  open, termId, hostLabel, onClose,
+  open, termId, hostLabel, transfers, onClose,
 }: {
   open: boolean;
   termId: string;
   hostLabel: string;
+  transfers: SFTPTransfers;
   onClose: () => void;
 }) {
   const [localPath, setLocalPath] = useState("");
@@ -117,13 +99,13 @@ export default function SFTPModal({
   const [focused, setFocused] = useState<Side>("local");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [editor, setEditor] = useState<{ path: string } | null>(null);
   const [editChooser, setEditChooser] = useState<{ path: string } | null>(null);
   const [externalSessions, setExternalSessions] = useState<ExternalSession[]>([]);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: Entry } | null>(null);
 
-  const opCounter = useRef(0);
+  const localRequest = useRef(0);
+  const remoteRequest = useRef(0);
   const externalCounter = useRef(0);
 
   // Open SFTP + load both sides on first open. Restore last-visited paths when
@@ -159,33 +141,34 @@ export default function SFTPModal({
     return () => { cancelled = true; };
   }, [open, termId]);
 
-  const refreshLocal = async (p?: string) => {
-    const target = p ?? localPath;
-    if (!target) return;
+  const refreshLocal = useCallback(async () => {
+    if (!localPath) return;
+    const request = ++localRequest.current;
     try {
-      const list: Entry[] = await SFTPListLocal(target);
+      const list: Entry[] = await SFTPListLocal(localPath);
+      if (request !== localRequest.current) return;
       setLocalEntries(list);
-      if (p) setLocalPath(p);
       setLocalSel(new Set());
     } catch (e: any) {
-      setError(t("ssh.sftp.errors.local", { message: String(e?.message ?? e) }));
+      if (request === localRequest.current) setError(t("ssh.sftp.errors.local", { message: String(e?.message ?? e) }));
     }
-  };
-  const refreshRemote = async (p?: string) => {
-    const target = p ?? remotePath;
-    if (!target) return;
+  }, [localPath, t]);
+
+  const refreshRemote = useCallback(async () => {
+    if (!remotePath) return;
+    const request = ++remoteRequest.current;
     try {
-      const list: Entry[] = await SFTPListRemote(termId, target);
+      const list: Entry[] = await SFTPListRemote(termId, remotePath);
+      if (request !== remoteRequest.current) return;
       setRemoteEntries(list);
-      if (p) setRemotePath(p);
       setRemoteSel(new Set());
     } catch (e: any) {
-      setError(t("ssh.sftp.errors.remote", { message: String(e?.message ?? e) }));
+      if (request === remoteRequest.current) setError(t("ssh.sftp.errors.remote", { message: String(e?.message ?? e) }));
     }
-  };
+  }, [termId, remotePath, t]);
 
-  useEffect(() => { if (localPath) refreshLocal(); /* eslint-disable-next-line */ }, [localPath]);
-  useEffect(() => { if (remotePath) refreshRemote(); /* eslint-disable-next-line */ }, [remotePath]);
+  useEffect(() => { void refreshLocal(); }, [refreshLocal]);
+  useEffect(() => { void refreshRemote(); }, [refreshRemote]);
 
   // Keep the session path map in sync so reopening lands back here.
   useEffect(() => {
@@ -194,58 +177,22 @@ export default function SFTPModal({
 
   // ---- transfers ----
 
+  // A transfer can finish while browsing another directory, another host,
+  // or with no manager open. Only refresh a visible destination.
+  useEffect(() => transfers.onFinish(item => {
+    if (!open || item.termId !== termId) return;
+    if (item.direction === "upload" && item.destinationDir === remotePath) void refreshRemote();
+    if (item.direction === "download" && item.destinationDir === localPath) void refreshLocal();
+  }), [transfers, open, termId, remotePath, localPath, refreshRemote, refreshLocal]);
+
   const startTransfer = async (direction: "upload" | "download") => {
-    const sel = direction === "upload" ? localSel : remoteSel;
-    if (sel.size === 0) return;
-    const entries = Array.from(sel);
-    for (const srcPath of entries) {
-      opCounter.current += 1;
-      const opId = `sftp-op-${termId}-${Date.now()}-${opCounter.current}`;
-      const name = basename(srcPath, direction === "upload" ? "local" : "remote");
-      const dst =
-        direction === "upload"
-          ? joinPath(remotePath, name, "remote")
-          : joinPath(localPath, name, "local");
-      const t: Transfer = {
-        opId, direction, label: name, bytes: 0, total: -1, current: "", done: false,
-      };
-      setTransfers((prev) => [...prev, t]);
-
-      const evt = `sftp:progress:${opId}`;
-      const handler = (p: any) => {
-        setTransfers((prev) =>
-          prev.map((x) =>
-            x.opId !== opId
-              ? x
-              : { ...x, bytes: p.bytes ?? x.bytes, total: p.total ?? x.total, current: p.current ?? x.current, done: !!p.done, error: p.error },
-          ),
-        );
-        if (p.done) {
-          EventsOff(evt);
-          // After completion, refresh the destination side so the new file appears.
-          if (direction === "upload") refreshRemote(); else refreshLocal();
-        }
-      };
-      EventsOn(evt, handler);
-
-      try {
-        if (direction === "upload") {
-          await SFTPUpload(termId, opId, srcPath, dst);
-        } else {
-          await SFTPDownload(termId, opId, srcPath, dst);
-        }
-      } catch (e: any) {
-        EventsOff(evt);
-        setTransfers((prev) =>
-          prev.map((x) => (x.opId === opId ? { ...x, done: true, error: String(e?.message ?? e) } : x)),
-        );
-      }
+    const upload = direction === "upload";
+    const destinationDir = upload ? remotePath : localPath;
+    for (const source of upload ? localSel : remoteSel) {
+      const label = basename(source, upload ? "local" : "remote");
+      const destination = joinPath(destinationDir, label, upload ? "remote" : "local");
+      await transfers.start({ termId, hostLabel, direction, label, source, destination, destinationDir });
     }
-  };
-
-  const cancelTransfer = (opId: string) => { SFTPCancel(opId).catch(() => {}); };
-  const dismissTransfer = (opId: string) => {
-    setTransfers((prev) => prev.filter((t) => t.opId !== opId));
   };
 
   // ---- remote management ----
@@ -380,7 +327,7 @@ export default function SFTPModal({
             <Server className="w-4 h-4 opacity-70" />
             SFTP · <span className="font-mono opacity-80">{hostLabel}</span>
           </h2>
-          <button onClick={onClose} className="p-1 rounded-md hover:bg-white/10">
+          <button onClick={onClose} title={t("common.close")} className="p-1 rounded-md hover:bg-white/10">
             <X className="w-4 h-4" />
           </button>
         </header>
@@ -580,54 +527,7 @@ export default function SFTPModal({
           />
         )}
 
-        {transfers.length > 0 && (
-          <div className="mt-3 border-t border-white/10 pt-2 max-h-40 overflow-y-auto">
-            <div className="text-[10px] uppercase tracking-wider opacity-60 mb-1">{t("ssh.sftp.transfers.heading")}</div>
-            <ul className="flex flex-col gap-1">
-              {transfers.map((tr) => {
-                const pct = tr.total > 0 ? Math.min(100, Math.round((tr.bytes / tr.total) * 100)) : 0;
-                return (
-                  <li key={tr.opId} className="flex items-center gap-2 text-[11px]">
-                    <span className="opacity-60 w-16">{tr.direction === "upload" ? t("ssh.sftp.transfers.uploadLabel") : t("ssh.sftp.transfers.downloadLabel")}</span>
-                    <span className="font-mono truncate flex-1" title={tr.current || tr.label}>
-                      {tr.label}
-                      {tr.current && <span className="opacity-50"> · {basename(tr.current, tr.direction === "upload" ? "remote" : "local")}</span>}
-                    </span>
-                    <span className="opacity-70 w-24 text-right">
-                      {formatSize(tr.bytes)}{tr.total > 0 ? ` / ${formatSize(tr.total)}` : ""}
-                    </span>
-                    <div className="w-24 h-1.5 rounded bg-white/10 overflow-hidden">
-                      <div
-                        className={clsx(
-                          "h-full transition-all",
-                          tr.error ? "bg-red-400" : tr.done ? "bg-emerald-400" : "bg-accent",
-                        )}
-                        style={{ width: `${tr.error ? 100 : pct}%` }}
-                      />
-                    </div>
-                    {!tr.done && !tr.error && (
-                      <button
-                        onClick={() => cancelTransfer(tr.opId)}
-                        className="px-1.5 py-0.5 text-[10px] rounded bg-white/5 hover:bg-white/10"
-                      >
-                        {t("ssh.sftp.cancelAction")}
-                      </button>
-                    )}
-                    {(tr.done || tr.error) && (
-                      <button
-                        onClick={() => dismissTransfer(tr.opId)}
-                        className="opacity-60 hover:opacity-100"
-                        title={tr.error ? t("ssh.errors.generic", { message: tr.error }) : t("ssh.sftp.transfers.dismissTooltip")}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
+        <SFTPTransferFooter transfers={transfers} termId={termId} onBackground={onClose} />
       </div>
     </div>,
     document.body,
@@ -687,7 +587,7 @@ function Pane({
           value={draftPath}
           onChange={(e) => setDraftPath(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") onPathChange(draftPath); }}
-          className="flex-1 bg-black/20 border border-white/10 rounded px-2 py-0.5 text-[11px] font-mono focus:outline-none focus:border-accent"
+          className="min-w-0 flex-1 bg-black/20 border border-white/10 rounded px-2 py-0.5 text-[11px] font-mono focus:outline-none focus:border-accent"
         />
         <button onClick={onRefresh} className="p-1 rounded hover:bg-white/10" title={t("ssh.sftp.refreshTooltip")}>
           <RefreshCw className="w-3 h-3" />
