@@ -273,6 +273,7 @@ function DetachedTerminalWindow() {
 
 function MainApp() {
   const [transferSlot, setTransferSlot] = useState<HTMLDivElement | null>(null);
+  const [dashboardSlot, setDashboardSlot] = useState<HTMLDivElement | null>(null);
   const t = useT();
   const [page, setPage] = useState<Page>("dashboard");
   const [runtimeDownloadRequest, setRuntimeDownloadRequest] = useState<DownloadRequest>();
@@ -698,10 +699,10 @@ function MainApp() {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden">
-      {/* Drag region invisível no topo + controles à direita */}
+      {/* Keep the space between the health indicator and tools draggable. */}
       <div
         {...(decisionBlocked || agentMap.openSessionId ? {inert: ""} : {})}
-        className="h-9 flex items-center justify-end px-2 flex-shrink-0"
+        className="flex h-11 shrink-0 items-center gap-1 px-2"
         // @ts-ignore — Wails CSS drag hint
         style={{ "--wails-draggable": "drag" }}
       >
@@ -718,28 +719,33 @@ function MainApp() {
           </div>,
           document.body,
         )}
-        <div ref={setTransferSlot} />
-        {agentSessionsEnabled && <NotificationBell onOpenSession={focusAgentTerminalByID} onOpenAgents={() => { updateNavigation({ sidebarVisible: true, sidebarTab: "agents" }); setPage("terminal"); }} flash={flash} />}
+        <div ref={setDashboardSlot} className="flex min-w-0 flex-1 items-center gap-3" />
         <button
           type="button"
           onClick={() => { if (!actionsBlocked()) setPortsOpen(true); }}
           title={t("terminal.app.portsInUseTooltip")}
-          className="w-8 h-7 mr-1 rounded-md hover:bg-white/10 flex items-center justify-center text-white/70 hover:text-white transition-colors"
-          // @ts-ignore — Wails CSS hint
-          style={{ "--wails-draggable": "no-drag" }}
+          aria-label={t("projects.portsModal.title")}
+          className="titlebar-action"
         >
-          <Network className="w-4 h-4" />
+          <Network aria-hidden="true" className="h-4 w-4" />
+          <span>{t("projects.portsModal.title")}</span>
         </button>
         <button
           type="button"
           onClick={() => { if (!actionsBlocked()) setLogsOpen(true); }}
           title={t("terminal.app.serviceLogsTooltip")}
-          className="w-8 h-7 mr-1 rounded-md hover:bg-white/10 flex items-center justify-center text-white/70 hover:text-white transition-colors"
-          // @ts-ignore — Wails CSS hint
-          style={{ "--wails-draggable": "no-drag" }}
+          aria-label={t("terminal.serviceLogs.title")}
+          className="titlebar-action"
         >
-          <ScrollText className="w-4 h-4" />
+          <ScrollText aria-hidden="true" className="h-4 w-4" />
+          <span>{t("terminal.serviceLogs.title")}</span>
         </button>
+        <div ref={setTransferSlot} className="empty:hidden" />
+        {agentSessionsEnabled && <>
+          <span aria-hidden="true" className="mx-1 h-4 w-px bg-white/15" />
+          <NotificationBell onOpenSession={focusAgentTerminalByID} onOpenAgents={() => { updateNavigation({ sidebarVisible: true, sidebarTab: "agents" }); setPage("terminal"); }} flash={flash} />
+        </>}
+        <span aria-hidden="true" className="mr-1 h-4 w-px bg-white/15" />
         <WindowControls />
       </div>
 
@@ -778,7 +784,7 @@ function MainApp() {
         />
         <main className="flex-1 min-w-0 relative">
           <div className="absolute inset-0" style={{ display: page === "dashboard" ? "block" : "none" }}>
-            <Dashboard flash={flash} active={page === "dashboard"} onNavigate={navigateFromDashboard} />
+            <Dashboard flash={flash} titleBar={page === "dashboard" ? dashboardSlot : null} onNavigate={navigateFromDashboard} />
           </div>
           <div className="absolute inset-0" style={{ display: page === "projects" ? "block" : "none" }}>
             <FrameworkCommandsProvider value={{ ...frameworkCatalog, run: frameworkRunner.run }}>

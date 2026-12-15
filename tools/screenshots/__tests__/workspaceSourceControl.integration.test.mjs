@@ -102,10 +102,21 @@ describe('Source control in the production browser with real Monaco and xterm', 
   it('aligns the navigation toggle and dashboard cards in both states and after resizing', async () => {
     const run = await open(), { page } = run;
     try {
+      const button = name => page.getByRole('button', { name, exact: true });
+      const activity = button('Recent activity');
+      expect(await activity.count()).toBe(0);
       await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      const tools = ['System health Healthy', 'Recent activity', 'Ports in use', 'Service logs', 'notifications', 'minimize'].map(button);
       let togglePosition;
       for (const width of [1366, 1280]) {
         await page.setViewportSize({ width, height: 768 });
+        const centers = await Promise.all(tools.map(tool => tool.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return box.top + box.height / 2;
+        })));
+        expect(new Set(centers).size).toBe(1);
+        const rail = await page.locator('#primary-navigation').boundingBox();
+        expect((await tools[0].boundingBox()).x).toBe(rail.x);
         for (const collapsed of [false, true, false]) {
           const toggle = page.getByRole('button', { name: collapsed ? 'Expand navigation' : 'Collapse navigation', exact: true });
           if (!await toggle.isVisible()) await page.getByRole('button', { name: collapsed ? 'Collapse navigation' : 'Expand navigation', exact: true }).click();
@@ -125,6 +136,13 @@ describe('Source control in the production browser with real Monaco and xterm', 
           await page.screenshot({ path: path.join(proof, `dashboard-${width}-${collapsed ? 'collapsed' : 'expanded'}.png`), animations: 'disabled' });
         }
       }
+      expect(await page.getByText('Started nginx', { exact: true }).count()).toBe(0);
+      await activity.click();
+      const history = page.getByRole('dialog', { name: 'Recent activity' });
+      await history.getByText('Started nginx', { exact: true }).waitFor();
+      await history.getByRole('button', { name: /Switched global PHP/ }).click();
+      expect(await history.count()).toBe(0);
+      expect(await page.getByRole('region', { name: 'Runtimes' }).evaluate(el => el === document.activeElement)).toBe(true);
       await clean(run, 'dashboard-navigation');
     } finally { await run.context.close(); }
   }, 30_000);

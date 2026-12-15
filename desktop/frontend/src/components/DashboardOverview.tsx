@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, ChevronDown, History, RefreshCw, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, History, RefreshCw, X } from "lucide-react";
 import { ApplyDoctorFix, GetDashboardActivity, GetDashboardHealth, StartService } from "../../wailsjs/go/main/App";
 import { BrowserOpenURL, EventsOn } from "../../wailsjs/runtime";
 import { useI18n, useT } from "../lib/i18n";
@@ -77,26 +77,58 @@ function useDashboardSnapshot<T>(read: () => Promise<T>, events: string[], poll 
   return { value, failed, refresh };
 }
 
-export function DashboardHealth({ flash, navigate }: {
-  flash: (message: string) => void; navigate: DashboardDestination;
+function DashboardPopover({ id, label, button, buttonClassName, align = "right", children }: {
+  id: string; label: string; button: ReactNode; buttonClassName: string; align?: "left" | "right";
+  children: (close: () => void) => ReactNode;
 }) {
-  const t = useT();
-  const { value, failed, refresh } = useDashboardSnapshot<Health>(GetDashboardHealth, healthEvents, true);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
   const close = () => { setOpen(false); trigger.current?.focus(); };
   useEffect(() => {
     if (!open) return;
-    closeButton.current?.focus();
     const outside = (e: PointerEvent) => {
       if (!container.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [open]);
+
+  return <div ref={container} className="relative flex shrink-0 [--wails-draggable:no-drag]" onKeyDown={event => {
+    if (event.key === "Escape" && open) { event.stopPropagation(); close(); }
+  }} onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }}>
+    <button ref={trigger} type="button" aria-expanded={open} aria-haspopup="dialog"
+      aria-label={label} title={label} aria-controls={open ? id : undefined}
+      onClick={() => setOpen(!open)} className={buttonClassName}>
+      {button}
+    </button>
+    {open && <section id={id} role="dialog" aria-labelledby={id + "-title"}
+      className={"glass-strong absolute top-full z-30 mt-2 max-h-[70vh] w-[min(25rem,65vw)] overflow-auto bg-[var(--c-bg-1)] p-3 shadow-xl " +
+        (align === "left" ? "left-0" : "right-0")}>
+      {children(close)}
+    </section>}
+  </div>;
+}
+
+function PopoverHeader({ id, title, refreshLabel, refresh, close }: {
+  id: string; title: string; refreshLabel: string; refresh: () => void; close: () => void;
+}) {
+  const t = useT();
+  return <header className="mb-2 flex items-center gap-2">
+    <h2 id={id + "-title"} className="mr-auto text-sm font-semibold">{title}</h2>
+    <button type="button" aria-label={refreshLabel} onClick={refresh} className="rounded p-1.5 hover:bg-white/10"><RefreshCw className="h-4 w-4" /></button>
+    <button type="button" autoFocus aria-label={t("common.closeTooltip")} onClick={close} className="rounded p-1.5 hover:bg-white/10"><X className="h-4 w-4" /></button>
+  </header>;
+}
+
+export function DashboardHealth({ flash, navigate }: {
+  flash: (message: string) => void; navigate: DashboardDestination;
+}) {
+  const t = useT();
+  const { value, failed, refresh } = useDashboardSnapshot<Health>(GetDashboardHealth, healthEvents, true);
+  const [busy, setBusy] = useState<string | null>(null);
 
   const act = async (component: HealthComponent) => {
     if (busy) return;
@@ -120,26 +152,12 @@ export function DashboardHealth({ flash, navigate }: {
     } finally { setBusy(null); refresh(); }
   };
   const state = failed ? "unavailable" : value?.state ?? "checking";
-  return <div ref={container} className="relative" onKeyDown={event => {
-    if (event.key === "Escape" && open) { event.stopPropagation(); close(); }
-  }} onBlur={event => {
-    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-  }}>
-    <button ref={trigger} type="button" aria-expanded={open} aria-haspopup="dialog"
-      aria-label={[t("dashboard.health.title"), t(healthLabels[state])].join(" ")}
-      aria-controls={open ? "dashboard-health" : undefined} onClick={() => setOpen(!open)}
-      className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs hover:bg-white/10">
-      <span className={"h-2 w-2 rounded-full " + (stateColors[state] ?? "bg-zinc-400")} />
-      {t(healthLabels[state])}
-      <ChevronDown aria-hidden="true" className="h-3 w-3 opacity-60" />
-    </button>
-    {open && <section id="dashboard-health" role="dialog" aria-label={t("dashboard.health.title")}
-      className="glass-strong absolute right-0 top-full z-30 mt-2 max-h-[70vh] w-[min(25rem,80vw)] overflow-auto rounded-xl border border-white/15 p-3 shadow-xl">
-      <header className="mb-2 flex items-center gap-2">
-        <h2 className="mr-auto text-sm font-semibold">{t("dashboard.health.title")}</h2>
-        <button type="button" aria-label={t("dashboard.health.refresh")} onClick={refresh} className="rounded p-1.5 hover:bg-white/10"><RefreshCw className="h-4 w-4" /></button>
-        <button type="button" ref={closeButton} aria-label={t("common.closeTooltip")} onClick={close} className="rounded p-1.5 hover:bg-white/10"><X className="h-4 w-4" /></button>
-      </header>
+  return <DashboardPopover id="dashboard-health" align="left" label={[t("dashboard.health.title"), t(healthLabels[state])].join(" ")}
+    buttonClassName="inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-white/10 aria-expanded:bg-white/10"
+    button={<span aria-hidden="true" className={"h-2.5 w-2.5 rounded-full " + (stateColors[state] ?? "bg-zinc-400")} />}>
+    {close => <>
+      <PopoverHeader id="dashboard-health" title={t("dashboard.health.title")}
+        refreshLabel={t("dashboard.health.refresh")} refresh={refresh} close={close} />
       {failed || !value ? <p role="status" className="text-xs opacity-70">{t(healthLabels[state])}</p> :
         <ul className="divide-y divide-white/10">
           {value.components.map(component => <li key={component.id} className="flex items-center gap-2 py-2">
@@ -155,8 +173,8 @@ export function DashboardHealth({ flash, navigate }: {
             </button>}
           </li>)}
         </ul>}
-    </section>}
-  </div>;
+    </>}
+  </DashboardPopover>;
 }
 
 const activityLabels: Record<string, string> = {
@@ -170,19 +188,23 @@ const workerLabels: Record<string, string> = {
 };
 
 export function DashboardActivity({ navigate }: { navigate: DashboardDestination }) {
+  const t = useT();
+  return <DashboardPopover id="dashboard-activity" label={t("dashboard.activity.title")}
+    buttonClassName="titlebar-action"
+    button={<><History aria-hidden="true" className="h-4 w-4" /><span>{t("dashboard.activity.title")}</span></>}>
+    {close => <ActivityList navigate={navigate} close={close} />}
+  </DashboardPopover>;
+}
+
+function ActivityList({ navigate, close }: { navigate: DashboardDestination; close: () => void }) {
   const { t, formatDate } = useI18n();
   const { value, failed, refresh } = useDashboardSnapshot<Activity[]>(GetDashboardActivity, activityEvents);
-  return <section className="glass min-w-0 p-5" aria-labelledby="dashboard-activity-title">
-    <header className="mb-2 flex items-center gap-2">
-      <History aria-hidden="true" className="h-4 w-4 opacity-70" />
-      <h2 id="dashboard-activity-title" className="mr-auto text-xs uppercase tracking-wider opacity-70">{t("dashboard.activity.title")}</h2>
-      <button type="button" aria-label={t("dashboard.activity.refresh")} onClick={refresh} className="rounded p-1.5 hover:bg-white/10">
-        <RefreshCw className="h-3.5 w-3.5" />
-      </button>
-    </header>
+  return <>
+    <PopoverHeader id="dashboard-activity" title={t("dashboard.activity.title")}
+      refreshLabel={t("dashboard.activity.refresh")} refresh={refresh} close={close} />
     {failed && <p role="alert" className="text-xs text-amber-300">{t("dashboard.activity.loadFailed")}</p>}
     {!value?.length ? !failed && <p role="status" className="text-xs opacity-60">{t(value ? "dashboard.activity.empty" : "dashboard.metrics.loading")}</p> :
-      <ol className="max-h-44 overflow-y-auto divide-y divide-white/10">
+      <ol className="max-h-[50vh] overflow-y-auto divide-y divide-white/10">
         {value.map(entry => {
           const label = entry.kind === "php-switched"
             ? entry.page === "projects" ? "dashboard.activity.phpProject" : "dashboard.activity.phpGlobal"
@@ -191,7 +213,7 @@ export function DashboardActivity({ navigate }: { navigate: DashboardDestination
           if (!label || Number.isNaN(date.getTime())) return null;
           const worker = workerLabels[entry.detail ?? ""];
           return <li key={entry.id}>
-            <button type="button" onClick={() => navigate(entry.page, entry.target)}
+            <button type="button" onClick={() => { close(); navigate(entry.page, entry.target); }}
               className="flex w-full items-center gap-2 rounded px-1 py-2 text-left text-xs hover:bg-white/5">
               <span className="min-w-0 flex-1 break-words">{t(label, { target: entry.target, version: entry.detail ?? "",
                 worker: worker ? t(worker) : "" })}</span>
@@ -201,5 +223,5 @@ export function DashboardActivity({ navigate }: { navigate: DashboardDestination
           </li>;
         })}
       </ol>}
-  </section>;
+  </>;
 }

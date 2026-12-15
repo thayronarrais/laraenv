@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { RefreshCw, Server, Code2, Play, Square, Activity } from "lucide-react";
 // @ts-ignore
 import {
@@ -103,8 +104,8 @@ function StartStopAll({
   );
 }
 
-export default function Dashboard({ flash, active, onNavigate }: {
-  flash: (m: string) => void; active: boolean; onNavigate: DashboardDestination;
+export default function Dashboard({ flash, titleBar, onNavigate }: {
+  flash: (m: string) => void; titleBar: HTMLElement | null; onNavigate: DashboardDestination;
 }) {
   const t = useT();
   const runtimes = useRef<HTMLDivElement>(null);
@@ -219,13 +220,18 @@ export default function Dashboard({ flash, active, onNavigate }: {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <header className="flex items-center justify-between gap-2 px-1">
-        <h1 className="text-lg font-semibold">{t("sidebar.nav.dashboard")}</h1>
-        {active && <DashboardHealth flash={flash} navigate={onNavigate} />}
-      </header>
-      <div className="grid min-h-0 flex-1 grid-cols-12 content-start gap-3 overflow-y-auto md:content-stretch">
-      {/* Services and recent activity */}
+    <div className="grid h-full min-h-0 grid-cols-12 content-start gap-3 overflow-y-auto md:content-stretch">
+      <h1 className="sr-only">{t("sidebar.nav.dashboard")}</h1>
+      {titleBar && createPortal(<>
+        <DashboardHealth flash={flash} navigate={onNavigate} />
+        <div className="ml-auto">
+          <DashboardActivity navigate={(page, target) => {
+            if (page === "php") runtimes.current?.focus();
+            else onNavigate(page, target);
+          }} />
+        </div>
+      </>, titleBar)}
+      {/* Services and brand */}
       <div className="col-span-12 flex min-w-0 flex-col gap-3 md:col-span-7 md:min-h-0">
         <GlassCard title={t("dashboard.services.title")} icon={<Server className="w-4 h-4" />}>
           <div className="flex flex-col gap-3">
@@ -279,11 +285,6 @@ export default function Dashboard({ flash, active, onNavigate }: {
             )}
           </div>
         </GlassCard>
-
-        {active && <DashboardActivity navigate={(page, target) => {
-          if (page === "php") runtimes.current?.focus();
-          else onNavigate(page, target);
-        }} />}
 
         {/* Brand hero — fills the remaining vertical space on the left. */}
         <div className="glass-strong flex-1 min-h-0 rounded-2xl p-6 flex flex-col items-center justify-center text-center gap-4 relative overflow-hidden">
@@ -388,7 +389,6 @@ export default function Dashboard({ flash, active, onNavigate }: {
         </GlassCard>
       </div>
 
-      </div>
       <BootstrapStackModal
         open={bootstrapOpen}
         onClose={() => {
