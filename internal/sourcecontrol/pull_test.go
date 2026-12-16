@@ -15,8 +15,8 @@ func pullRequest(t *testing.T, snap *Snapshot) PullRequest {
 	return PullRequest{Repository: snap.Repository, Expected: filesRequest(t, snap).Expected, Upstream: snap.Upstream}
 }
 
-// Publish an update to a temporary bare repository by path, leaving the
-// checkout's remote-tracking ref at its last observed value.
+// Update the bare repository from its own side. A push from the checkout
+// can also advance its remote-tracking ref when Git recognizes the URL.
 func pullFixture(t *testing.T) (*Service, string, *Snapshot, string) {
 	t.Helper()
 	s, source, dir := fixture(t)
@@ -26,7 +26,8 @@ func pullFixture(t *testing.T) (*Service, string, *Snapshot, string) {
 	gitFixture(t, dir, "checkout", "-b", "next")
 	writeFixture(t, dir, "tracked.txt", "incoming\n")
 	gitFixture(t, dir, "commit", "-am", "incoming")
-	gitFixture(t, dir, "push", remote, "HEAD:refs/heads/feature/topic", "HEAD:refs/heads/other", "HEAD:refs/tags/extra")
+	gitFixture(t, remote, "fetch", "--no-tags", dir,
+		"refs/heads/next:refs/heads/feature/topic", "refs/heads/next:refs/heads/other", "refs/heads/next:refs/tags/extra")
 	incoming := strings.TrimSpace(string(gitFixture(t, dir, "rev-parse", "HEAD")))
 	gitFixture(t, dir, "checkout", "main")
 	snap := snapshot(t, s.Inspect(context.Background(), source))
