@@ -18,7 +18,7 @@ import ServiceCard from "../components/ServiceCard";
 import PhpFpmStatus from "../components/PhpFpmStatus";
 import logoUrl from "../../icon.png";
 import SystemMetrics from "../components/SystemMetrics";
-import { DashboardActivity, DashboardHealth, type DashboardDestination } from "../components/DashboardOverview";
+import { DashboardActivity, DashboardHealth, useDashboardHealth, type DashboardDestination } from "../components/DashboardOverview";
 import { useT } from "../lib/i18n";
 
 type Status = "running" | "stopped" | "starting" | "stopping";
@@ -109,6 +109,8 @@ export default function Dashboard({ flash, titleBar, onNavigate }: {
 }) {
   const t = useT();
   const runtimes = useRef<HTMLDivElement>(null);
+  const health = useDashboardHealth(!!titleBar);
+  const resumeHealth = health.resume;
   const SERVICE_TOOLTIPS: Record<string, string> = {
     nginx: t("dashboard.serviceTooltips.webServer"),
     apache: t("dashboard.serviceTooltips.webServer"),
@@ -153,11 +155,13 @@ export default function Dashboard({ flash, titleBar, onNavigate }: {
     // (the ServiceLogsModal close used to freeze these cards this way).
     const offs = [
       EventsOn("service:status", (name: string, st: string) => {
+        if (st === "running") resumeHealth([name]);
         setStatus((prev) => ({ ...prev, [name]: st as Status }));
         // The backend is now authoritative — drop any optimistic pending state.
         setPending((p) => (p[name] ? { ...p, [name]: undefined } : p));
       }),
       EventsOn("service:error", (e: { service: string; message: string; redistUrl?: string }) => {
+        resumeHealth([e.service]);
         // Surface the VC++ redist problem as a proper modal — the toast
         // message has a long URL that's painful to read or copy from a
         // 4-second flash. redistUrl comes straight from the backend
@@ -181,7 +185,7 @@ export default function Dashboard({ flash, titleBar, onNavigate }: {
       }),
     ];
     return () => offs.forEach((off) => off());
-  }, []);
+  }, [flash, resumeHealth]);
 
   const toggle = async (name: string) => {
     if (pending[name]) return; // already starting/stopping — ignore re-clicks
@@ -223,7 +227,7 @@ export default function Dashboard({ flash, titleBar, onNavigate }: {
     <div className="grid h-full min-h-0 grid-cols-12 content-start gap-3 overflow-y-auto md:content-stretch">
       <h1 className="sr-only">{t("sidebar.nav.dashboard")}</h1>
       {titleBar && createPortal(<>
-        <DashboardHealth flash={flash} navigate={onNavigate} />
+        <DashboardHealth flash={flash} navigate={onNavigate} health={health} />
         <div className="ml-auto">
           <DashboardActivity navigate={(page, target) => {
             if (page === "php") runtimes.current?.focus();
@@ -385,7 +389,7 @@ export default function Dashboard({ flash, titleBar, onNavigate }: {
         </GlassCard>
 
         <GlassCard title="PHP-FPM" icon={<Code2 className="w-4 h-4" />}>
-          <PhpFpmStatus flash={flash} />
+          <PhpFpmStatus flash={flash} onChange={health.onPoolsChanged} />
         </GlassCard>
       </div>
 

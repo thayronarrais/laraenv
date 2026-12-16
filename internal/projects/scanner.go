@@ -39,6 +39,32 @@ func (s *Scanner) Root() string { return s.cfg.Get().Projects.Root }
 // TLD returns the configured TLD (without the leading dot).
 func (s *Scanner) TLD() string { return s.cfg.Get().Projects.TLD }
 
+// ProjectPath resolves a current scanner entry without detecting frameworks or
+// reading any project's files. Match the directory entry exactly, even on a
+// case-insensitive filesystem, and never join an untrusted name to the root.
+func (s *Scanner) ProjectPath(name string) (string, error) {
+	root := s.Root()
+	entries, err := projectEntries(root)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.Name() == name && entry.IsDir() {
+			return filepath.Join(root, entry.Name()), nil
+		}
+	}
+	return "", os.ErrNotExist
+}
+
+func projectEntries(root string) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		_ = os.MkdirAll(root, 0755)
+		return nil, nil
+	}
+	return entries, err
+}
+
 func (s *Scanner) List() ([]Project, error) {
 	snapshot := s.cfg.Get()
 	prefs := snapshot.Projects
@@ -47,11 +73,7 @@ func (s *Scanner) List() ([]Project, error) {
 	if tld == "" {
 		tld = "test"
 	}
-	if _, err := os.Stat(root); os.IsNotExist(err) {
-		_ = os.MkdirAll(root, 0755)
-		return []Project{}, nil
-	}
-	entries, err := os.ReadDir(root)
+	entries, err := projectEntries(root)
 	if err != nil {
 		return nil, err
 	}

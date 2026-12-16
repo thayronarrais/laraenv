@@ -79,7 +79,7 @@ const appScript = (state) => buildInitScript({ state }) + `
 `;
 let browser, server;
 beforeAll(async () => { server = await startServer(path.resolve(here, "../../../desktop/frontend/dist")); browser = await chromium.launch({ headless: true, ...(process.env.WORKSPACE_CHROMIUM ? { executablePath: process.env.WORKSPACE_CHROMIUM } : {}) }); await mkdir(images, { recursive: true }); }, 30_000);
-afterAll(async () => { await browser?.close(); await server?.close(); });
+afterAll(async () => { await browser?.close(); await server?.close(); }, 30_000);
 
 async function openPage(documents = layout(), viewport = { width: 1366, height: 768 }, delayLoader = false, statePatch = {}) {
   const context = await browser.newContext({ viewport });
@@ -103,6 +103,7 @@ async function openPage(documents = layout(), viewport = { width: 1366, height: 
   try { await page.getByRole("button", { name: "Terminal", exact: true }).click({ timeout: 4000 }); }
   catch (error) { throw new Error(`${error}\nbody=${(await page.locator("body").innerText()).slice(0, 1000)}\nerrors=${errors.join(" | ")}\nmissing=${JSON.stringify(await page.evaluate(() => window.__harness?.missing))}`); }
   await page.locator(".xterm:visible .xterm-rows").waitFor();
+  await page.getByRole('tablist', { name: 'Workspace navigation' }).getByRole('tab', { name: 'Files', exact: true }).click();
   return { page, context, external, errors, releaseLoader, loaderRequest };
 }
 async function typeInSource(page, value) {
@@ -118,6 +119,56 @@ const noMissing = async ({ page, external, errors }) => {
 };
 
 describe("workspace documents in production Chromium with real Monaco and xterm", () => {
+  it("keeps the navigator visible while opening and closing a file at 960px without an empty editor", async () => {
+    const run = await openPage(layout(), { width: 960, height: 768 });
+    const { page } = run;
+    try {
+      const nav = page.getByRole('tablist', { name: 'Workspace navigation' });
+      const surfaces = page.getByTestId('workspace-surfaces');
+      const editor = page.getByTestId('document-surface');
+      const file = page.getByRole('tabpanel', { name: 'Files' }).getByRole('button', { name: 'README.md', exact: true });
+      await file.waitFor();
+      const initial = await counts(page);
+      expect(await editor.isVisible()).toBe(false);
+      expect(await page.getByRole('button', { name: /^(Hide|Show) editor$/ }).count()).toBe(0);
+      await file.click();
+      await editor.getByRole('button', { name: 'Source', exact: true }).click();
+      await typeInSource(page, ' retained');
+      for (const name of ['Agents', 'Files', 'Git']) expect(await nav.getByRole('tab', { name, exact: true }).isVisible()).toBe(true);
+      const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' });
+      const resize = sidebar.getByRole('separator', { name: 'Resize navigator' });
+      await resize.press('End');
+      expect(await resize.getAttribute('aria-valuenow')).toBe('420');
+      const dock = await sidebar.boundingBox(), files = await editor.boundingBox();
+      expect(files.width).toBeGreaterThanOrEqual(400);
+      expect(dock.x + dock.width).toBeLessThanOrEqual(files.x);
+      expect(dock.width).toBeLessThan(420);
+      await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('laraenv.workspaceNavigation')).sidebarWidth)).toBe(420);
+      await page.screenshot({ path: path.join(images, 'docked-file-960x768.png') });
+      await surfaces.getByRole('tab', { name: 'Terminal' }).click();
+      await page.locator('.xterm:visible .xterm-rows').waitFor();
+      expect(await editor.isVisible()).toBe(false);
+      await surfaces.getByRole('tab', { name: 'Files' }).click();
+      await nav.getByRole('tab', { name: 'Agents' }).click();
+      expect(await editor.isVisible()).toBe(false);
+      expect(await surfaces.getByRole('tab').count()).toBe(0);
+      await nav.getByRole('tab', { name: 'Files' }).click();
+      await file.click();
+      const close = editor.getByRole('button', { name: 'Close tab README.md', exact: true });
+      await close.click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      expect(await editor.getByRole('button', { name: /README.md •/ }).isVisible()).toBe(true);
+      await close.click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Discard', exact: true }).click();
+      await editor.waitFor({ state: 'hidden' });
+      await page.locator('.xterm:visible .xterm-rows').waitFor();
+      expect(await file.isVisible()).toBe(true);
+      expect(await page.getByRole('button', { name: /^(Hide|Show) editor$/ }).count()).toBe(0);
+      expect(await counts(page)).toEqual(initial);
+      await noMissing(run);
+    } finally { await run.context.close(); }
+  }, 60_000);
+
   it("routes editor keys, ownership, conflicts and layouts without restarting PTYs", async () => {
     const a = reference("worktree-a", rootA, "README.md");
     const run = await openPage(layout([tab(a, "preview")], 0));
@@ -157,10 +208,10 @@ describe("workspace documents in production Chromium with real Monaco and xterm"
       await page.waitForFunction(() => window.__docs.layouts.length > 0);
       expect(JSON.stringify(await page.evaluate(() => window.__docs.layouts))).not.toContain("typed");
       expect(JSON.stringify(await page.evaluate(() => window.__docs.layouts))).not.toContain("revision");
-      // A real browser Tab enters xterm while documents still own the
-      // workspace. Focusing the header alone is not a terminal claim.
+      // The hide control is now in the editor's tab strip after xterm.
+      // Tab backwards into the terminal while the document still owns focus.
       await page.getByRole('button', { name: 'Hide editor', exact: true }).focus();
-      for (let i = 0; i < 25 && !await page.evaluate(() => document.activeElement?.matches(".xterm textarea")); i++) await page.keyboard.press("Tab");
+      for (let i = 0; i < 25 && !await page.evaluate(() => document.activeElement?.matches(".xterm textarea")); i++) await page.keyboard.press("Shift+Tab");
       expect(await page.evaluate(() => document.activeElement?.matches(".xterm textarea"))).toBe(true);
       await page.waitForTimeout(50);
       await page.keyboard.type("tabfrompreview");

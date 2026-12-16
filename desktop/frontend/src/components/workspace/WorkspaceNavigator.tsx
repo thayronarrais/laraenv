@@ -6,6 +6,7 @@ import type { NavigatorTab } from './types';
 export type WorkspaceNavigatorProps = { preferences: NavigationPreferences; active: boolean; compact: boolean; onUpdate(patch: NavigationPreferencesPatch): void; onClaimNavigator(): void; panels: Record<NavigatorTab, ReactNode> };
 const tabs: NavigatorTab[] = ['agents', 'files', 'git'];
 const labels = { agents: 'workspace.navigation.agents', files: 'workspace.navigation.files', git: 'workspace.navigation.git' };
+export { tabs as navigatorTabs, labels as navigatorLabels };
 export function WorkspaceNavigator({ preferences, active, compact, onUpdate, onClaimNavigator, panels }: WorkspaceNavigatorProps) {
   const t = useT(); const host = useRef<HTMLDivElement>(null); const [available, setAvailable] = useState(0);
   const drag = useRef<{ id: number; x: number; width: number } | null>(null);
@@ -13,12 +14,12 @@ export function WorkspaceNavigator({ preferences, active, compact, onUpdate, onC
     // The drawer's host occupies zero width. Measuring its parent therefore
     // never subtracts the drawer itself and cannot oscillate as it opens.
     const area = host.current?.parentElement; if (!area) return;
-    const measure = () => setAvailable(area.getBoundingClientRect().width); measure();
+    const measure = () => setAvailable(area.clientWidth || area.getBoundingClientRect().width); measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure); observer.observe(area); return () => observer.disconnect();
   }, []);
   const visible = active && preferences.sidebarVisible;
-  const width = Math.min(clampSidebarWidth(preferences.sidebarWidth), available > 0 ? (compact ? available * .8 : available) : Infinity);
+  const width = Math.min(clampSidebarWidth(preferences.sidebarWidth), available > 0 ? (compact ? available * .8 : Math.max(240, available - 400)) : Infinity);
   useEffect(() => { if (!visible) drag.current = null; }, [visible]);
   return <div ref={host} className="relative h-full shrink-0" style={{ width: compact || !visible ? 0 : width }}>
     <aside id="workspace-navigator" aria-label={t('workspace.navigation.title')} className="absolute inset-y-0 left-0 z-30 flex min-h-0 flex-col border-r border-white/10 bg-[#111315]" style={{ width, display: visible ? undefined : 'none' }} onPointerDownCapture={onClaimNavigator} onFocusCapture={onClaimNavigator}>

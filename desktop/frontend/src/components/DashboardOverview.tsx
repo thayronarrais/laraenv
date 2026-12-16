@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, History, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, Bell, BellOff, History, RefreshCw, X } from "lucide-react";
 import { ApplyDoctorFix, GetDashboardActivity, GetDashboardHealth, StartService } from "../../wailsjs/go/main/App";
 import { BrowserOpenURL, EventsOn } from "../../wailsjs/runtime";
 import { useI18n, useT } from "../lib/i18n";
@@ -17,7 +17,7 @@ const healthEvents = [
 ];
 const activityEvents = ["dashboard:activity"];
 const stateColors: Record<string, string> = {
-  healthy: "bg-emerald-400", attention: "bg-amber-400", problem: "bg-red-400",
+  healthy: "bg-emerald-400", attention: "bg-amber-400", problem: "bg-red-400", ignored: "bg-zinc-500",
 };
 const healthLabels: Record<string, string> = {
   healthy: "dashboard.health.healthy", attention: "dashboard.health.attention", problem: "dashboard.health.problem",
@@ -25,17 +25,18 @@ const healthLabels: Record<string, string> = {
   php: "dashboard.health.php", hosts: "dashboard.health.hosts", watcher: "dashboard.health.watcher",
   vcRuntime: "dashboard.health.vcRuntime", ports: "dashboard.health.ports", startService: "dashboard.health.startService",
   repairHosts: "dashboard.health.repairHosts", installRuntime: "dashboard.health.installRuntime",
-  openDownloads: "dashboard.health.openDownloads",
+  openDownloads: "dashboard.health.openDownloads", ignored: "dashboard.health.ignored",
 };
 
 // Coalesce bursts such as Start All. If an event arrives during a read,
 // fetch once more after it finishes so a slow older snapshot never wins.
-function useDashboardSnapshot<T>(read: () => Promise<T>, events: string[], poll = false) {
+function useDashboardSnapshot<T>(read: () => Promise<T>, events: string[], { poll = false, enabled = true } = {}) {
   const [value, setValue] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
   const refreshRef = useRef<() => void>(() => {});
   const refresh = useCallback(() => refreshRef.current(), []);
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let busy = false;
     let pending = false;
@@ -73,7 +74,7 @@ function useDashboardSnapshot<T>(read: () => Promise<T>, events: string[], poll 
       window.clearTimeout(timer);
       off.forEach(cancel => cancel());
     };
-  }, [read, events, poll]);
+  }, [read, events, poll, enabled]);
   return { value, failed, refresh };
 }
 
@@ -123,11 +124,37 @@ function PopoverHeader({ id, title, refreshLabel, refresh, close }: {
   </header>;
 }
 
-export function DashboardHealth({ flash, navigate }: {
-  flash: (message: string) => void; navigate: DashboardDestination;
+// Only an installed, stopped service has a start action. Missing binaries,
+// port conflicts and other problems must never inherit an ignored stop.
+function stoppedService(component: HealthComponent) {
+  return component.action === "startService" ? component.target : undefined;
+}
+
+// Keep the choice on the mounted Dashboard when its title bar is removed
+// during navigation. Each exception lasts for the current stop only.
+export function useDashboardHealth(enabled: boolean) {
+  const { value, failed, refresh } = useDashboardSnapshot<Health>(GetDashboardHealth, healthEvents, { poll: true, enabled });
+  const [ignored, setIgnored] = useState<string[]>([]);
+  const resume = useCallback((targets: string[]) => {
+    setIgnored(prev => prev.some(name => targets.includes(name)) ? prev.filter(name => !targets.includes(name)) : prev);
+  }, []);
+
+  const stopped = (value?.components ?? []).map(stoppedService).filter((target): target is string => !!target);
+  const current = ignored.filter(name => stopped.includes(name));
+  if (current.length !== ignored.length) setIgnored(current);
+
+  const onPoolsChanged = useCallback((running: string[]) => {
+    resume(running);
+    refresh();
+  }, [resume, refresh]);
+  return { value, failed, refresh, ignored: current, setIgnored, stopped, resume, onPoolsChanged };
+}
+
+export function DashboardHealth({ flash, navigate, health }: {
+  flash: (message: string) => void; navigate: DashboardDestination; health: ReturnType<typeof useDashboardHealth>;
 }) {
   const t = useT();
-  const { value, failed, refresh } = useDashboardSnapshot<Health>(GetDashboardHealth, healthEvents, true);
+  const { value, failed, refresh, ignored, setIgnored, stopped, resume } = health;
   const [busy, setBusy] = useState<string | null>(null);
 
   const act = async (component: HealthComponent) => {
@@ -136,7 +163,7 @@ export function DashboardHealth({ flash, navigate }: {
     const target = component.target ?? "";
     try {
       switch (component.action) {
-        case "startService": await StartService(target); break;
+        case "startService": resume([target]); await StartService(target); break;
         case "repairHosts": {
           const result = await ApplyDoctorFix({
             project: target, fixID: "hosts", confirmed: false, operationID: crypto.randomUUID(),
@@ -151,7 +178,17 @@ export function DashboardHealth({ flash, navigate }: {
       flash(t("dashboard.errors.generic", { message: String(e) }));
     } finally { setBusy(null); refresh(); }
   };
-  const state = failed ? "unavailable" : value?.state ?? "checking";
+  const allIgnored = ignored.length === stopped.length;
+  const rows = (value?.components ?? []).map(component => {
+    const target = stoppedService(component);
+    const state = target && ignored.includes(target) ? "ignored" : component.state;
+    return { component, target, state };
+  });
+  let state = failed ? "unavailable" : value?.state ?? "checking";
+  if (!failed && ignored.length) {
+    state = rows.some(row => row.state === "problem") ? "problem" :
+      rows.some(row => row.state === "attention") ? "attention" : "healthy";
+  }
   return <DashboardPopover id="dashboard-health" align="left" label={[t("dashboard.health.title"), t(healthLabels[state])].join(" ")}
     buttonClassName="inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-white/10 aria-expanded:bg-white/10"
     button={<span aria-hidden="true" className={"h-2.5 w-2.5 rounded-full " + (stateColors[state] ?? "bg-zinc-400")} />}>
@@ -159,20 +196,42 @@ export function DashboardHealth({ flash, navigate }: {
       <PopoverHeader id="dashboard-health" title={t("dashboard.health.title")}
         refreshLabel={t("dashboard.health.refresh")} refresh={refresh} close={close} />
       {failed || !value ? <p role="status" className="text-xs opacity-70">{t(healthLabels[state])}</p> :
-        <ul className="divide-y divide-white/10">
-          {value.components.map(component => <li key={component.id} className="flex items-center gap-2 py-2">
-            <span className={"h-2 w-2 shrink-0 rounded-full " + stateColors[component.state]} />
-            <div className="min-w-0 flex-1 text-xs">
-              <span className="font-medium">{t(healthLabels[component.id.split(":")[0]])}</span>
-              <span className="ml-2 text-white/60">{t(healthLabels[component.state])}</span>
-              {component.detail && <div className="mt-0.5 break-words text-white/65">{component.detail}</div>}
-            </div>
-            {component.action && <button type="button" onClick={() => void act(component)} disabled={busy !== null}
-              className="shrink-0 rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10 disabled:opacity-50">
-              {t(healthLabels[component.action])}
+        <>
+          {stopped.length > 1 &&
+            <button type="button" disabled={busy !== null} onClick={() => setIgnored(allIgnored ? [] : stopped)}
+              title={allIgnored ? undefined : t("dashboard.health.ignoreHint")}
+              className="mb-1 flex w-full items-center gap-2 rounded-md bg-white/5 px-2 py-1.5 text-xs text-white/80 hover:bg-white/10 disabled:opacity-50">
+              {allIgnored ? <Bell aria-hidden="true" className="h-3.5 w-3.5" /> : <BellOff aria-hidden="true" className="h-3.5 w-3.5" />}
+              {t(allIgnored ? "dashboard.health.restoreAll" : "dashboard.health.ignoreAll")}
             </button>}
-          </li>)}
-        </ul>}
+          <ul className="divide-y divide-white/10">
+            {rows.map(({ component, target, state }) => {
+              const label = t(healthLabels[component.id.split(":")[0]]);
+              const inline = component.id === "web" || (component.id.startsWith("php:") && !component.id.startsWith("php:project:"));
+              const description = "dashboard-health-" + component.id;
+              return <li key={component.id} className="flex items-center gap-2 py-1.5">
+                <span className={"h-2 w-2 shrink-0 rounded-full " + stateColors[state]} />
+                <div id={description} className="min-w-0 flex-1 text-xs">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-medium">{label}{inline && component.detail && <span className="ml-1">{component.detail}</span>}</span>
+                    <span className="text-white/60">{t(healthLabels[state])}</span>
+                  </div>
+                  {!inline && component.detail && <div className="mt-0.5 break-words text-white/65">{component.detail}</div>}
+                </div>
+                {target && <button type="button" disabled={busy !== null} aria-describedby={description}
+                  title={state === "ignored" ? undefined : t("dashboard.health.ignoreHint")}
+                  onClick={() => state === "ignored" ? resume([target]) : setIgnored([...ignored, target])}
+                  className="shrink-0 rounded-md px-2 py-1 text-xs text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-50">
+                  {t(state === "ignored" ? "dashboard.health.undo" : "dashboard.health.ignore")}
+                </button>}
+                {component.action && <button type="button" aria-describedby={description} onClick={() => void act(component)} disabled={busy !== null}
+                  className="shrink-0 rounded-md border border-white/15 px-2 py-1 text-xs hover:bg-white/10 disabled:opacity-50">
+                  {t(healthLabels[component.action])}
+                </button>}
+              </li>;
+            })}
+          </ul>
+        </>}
     </>}
   </DashboardPopover>;
 }

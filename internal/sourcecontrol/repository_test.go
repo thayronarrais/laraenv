@@ -140,6 +140,28 @@ func TestRepositoryIndexReplacementKeepsKey(t *testing.T) {
 		t.Fatal("index replacement changed identity")
 	}
 }
+func TestRepositoryRejectsSubmoduleAndAmbiguousDiscovery(t *testing.T) {
+	s, ref, dir := fixture(t)
+	defer s.Close()
+	module, moduleRef, sub := fixture(t)
+	defer module.Close()
+	gitFixture(t, dir, "-c", "protocol.file.allow=always", "submodule", "add", "--", sub, "module")
+	ws := workspacefiles.NewService(func(workspacefiles.ContextRef) (string, string, error) {
+		return filepath.Join(dir, "module"), "module", nil
+	})
+	nested := NewService(ws.OpenContext, nil)
+	defer nested.Close()
+	if r := nested.Inspect(context.Background(), moduleRef); r.Code != "unavailable" {
+		t.Fatalf("submodule was not rejected: %#v", r)
+	}
+	s.run = func(context.Context, string, []string, []byte, int64, func(string, string)) CommandResult {
+		return CommandResult{Stdout: []byte(dir + "\n" + dir + "\n" + dir + "\nrelative-index\n")}
+	}
+	if r := s.Inspect(context.Background(), ref); r.Code != "unsupported_format" {
+		t.Fatalf("relative index accepted: %#v", r)
+	}
+}
+
 func TestRepositoryRejectsAncestor(t *testing.T) {
 	_, _, dir := fixture(t)
 	nested := filepath.Join(dir, "child")

@@ -1,66 +1,144 @@
-import { ChevronDown, ChevronRight, FileCode2, Folder, FolderOpen, Minus, Plus, ExternalLink } from 'lucide-react';
+import { memo, useId, useLayoutEffect, useMemo, useRef } from 'react';
+import { ChevronDown, ChevronRight, FileCode2, Folder, FolderOpen, Minus, Plus, ExternalLink, X, LoaderCircle } from 'lucide-react';
 import { layerLabels, selectionLabels } from './labels';
 import { useT } from '../../lib/i18n';
-import type { GitEntry, GitLayer } from './types';
-export type GitTreeCollapse = Record<string, boolean>;
-export type GitChangesTreeProps = { entries: GitEntry[]; layer: GitLayer; selectedIds: string[]; query: string; collapsed: GitTreeCollapse; onToggle(path: string): void; disabled?: boolean; onSelect(id: string, selected: boolean): void; onReview(id: string): void; onAction(ids: string[]): void; onOpenDocument(entry: GitEntry): void };
-type FolderNode = { name: string; path: string; folders: Map<string, FolderNode>; files: GitEntry[]; descendants: GitEntry[] };
-export function GitChangesTree({ entries, layer, selectedIds, query, collapsed, onToggle, disabled = false, onSelect, onReview, onAction, onOpenDocument }: GitChangesTreeProps) {
-  const t = useT(); const display = (entry: GitEntry) => entry.displayPath || entry.relativePath;
-  const inLayer = entries.filter(entry => layer === 'index' ? !['', '.', '?'].includes(entry.indexCode) : entry.kind === 'untracked' || !['', '.'].includes(entry.worktreeCode));
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  const searching = !!normalizedQuery;
-  const filtered = inLayer.filter(entry => `${display(entry)} ${entry.originalPath}`.toLocaleLowerCase().includes(normalizedQuery));
-  const root: FolderNode = { name: '', path: '', folders: new Map(), files: [], descendants: [] };
-  for (const entry of filtered) {
-    const parts = display(entry).split('/'); parts.pop(); let node = root;
-    for (const name of parts) {
-      const path = node.path ? `${node.path}/${name}` : name;
-      if (!node.folders.has(name)) node.folders.set(name, { name, path, folders: new Map(), files: [], descendants: [] });
-      node = node.folders.get(name)!; node.descendants.push(entry);
-    }
-    node.files.push(entry);
-  }
-  const sort = (a: string, b: string) => a.toLowerCase().localeCompare(b.toLowerCase()) || a.localeCompare(b);
-  const eligible = (entry: GitEntry) => layer === 'index' ? entry.canUnstage : entry.canStage;
-  // Selection comes from the whole layer, even when search/collapse hides it.
-  const selected = inLayer.filter(entry => selectedIds.includes(entry.id) && eligible(entry)).map(entry => entry.id);
+import { buildChanges, displayPath, expandedRows, type GitTreeCollapse } from './gitChangeRows';
+import { useGitWindow } from './useGitWindow';
+import { selectable, type GitEntry, type GitLayer } from './types';
+
+export type { GitTreeCollapse };
+export type GitChangesTreeProps = {
+  entries: GitEntry[]; layer: GitLayer; selectedIds: string[]; query: string; collapsed: GitTreeCollapse;
+  disabled?: boolean; preparing?: boolean;
+  onToggle(path: string): void; onSelect(ids: string | string[], selected: boolean): void;
+  onReview?(id: string): void; onAction(ids: string[]): void; onOpenDocument?(entry: GitEntry): void;
+};
+
+function GroupCheck({ ids, count, label, disabled, onSelect }: {
+  ids: string[]; count: number; label: string; disabled: boolean; onSelect: GitChangesTreeProps['onSelect'];
+}) {
+  const mixed = count > 0 && count < ids.length;
+  return <label className="git-check" title={label}>
+    <input className="git-group-checkbox" type="checkbox" aria-label={label}
+      ref={node => { if (node) node.indeterminate = mixed; }}
+      checked={!!count && count === ids.length} disabled={disabled || !ids.length}
+      onChange={event => onSelect(ids, event.target.checked)} />
+  </label>;
+}
+
+type FileActions = Pick<GitChangesTreeProps, 'onReview' | 'onOpenDocument' | 'onAction'> & {
+  check(id: string, checked: boolean, range: boolean): void;
+};
+const indent = (depth: number) => 4 + Math.min(depth, 6) * 11;
+
+const FileRow = memo(function FileRow({ entry, depth, layer, checked, disabled, actions, position, size }: {
+  entry: GitEntry; depth: number; layer: GitLayer; checked: boolean; disabled: boolean;
+  actions: FileActions; position: number; size: number;
+}) {
+  const t = useT();
+  const checkId = useId();
+  const path = displayPath(entry);
+  const action = `${t(layer === 'index' ? 'git.unstageFile' : 'git.stageFile')} ${path}`;
   const ActionIcon = layer === 'index' ? Minus : Plus;
-  const renderNode = (node: FolderNode, depth: number) => <ul className="git-tree-list">
-    {[...node.folders.values()].sort((a,b) => sort(a.name,b.name)).map(folder => {
-      const expanded = searching || collapsed[folder.path] !== true;
-      const ids = folder.descendants.filter(eligible).map(entry => entry.id);
-      const label = `${t(layer === 'index' ? 'git.unstageFolder' : 'git.stageFolder')} ${folder.path} (${ids.length})`;
-      const FolderIcon = expanded ? FolderOpen : Folder;
-      return <li key={folder.path}>
-        <div className="git-tree-row" style={{ paddingLeft: 8 + Math.min(depth, 6) * 12 }}>
-          <button type="button" className="git-folder-toggle" disabled={searching} aria-label={folder.path} aria-expanded={expanded} title={folder.path} onClick={() => onToggle(folder.path)}>
-            {expanded ? <ChevronDown aria-hidden="true"/> : <ChevronRight aria-hidden="true"/>}<FolderIcon aria-hidden="true"/><span>{folder.name}</span><small>{folder.descendants.length}</small>
+  const code = layer === 'index' ? entry.indexCode : entry.worktreeCode;
+  const status = entry.disabledReason || t(code === '?' ? 'git.status.untracked' : 'git.status.changed');
+  const allowed = selectable(entry, layer);
+  return <li className="git-tree-row" data-checked={checked} aria-posinset={position} aria-setsize={size}
+    style={{ paddingLeft: indent(depth) }} title={entry.originalPath ? `${entry.originalPath} → ${path}` : path}>
+    <label className="git-check" title={entry.disabledReason || t('git.rangeHint')}>
+      <input id={checkId} type="checkbox" aria-label={`${t(selectionLabels[layer])} ${path}`} checked={checked} disabled={disabled || !allowed}
+        onChange={event => actions.check(entry.id, event.target.checked, (event.nativeEvent as MouseEvent).shiftKey)} />
+    </label>
+    <FileCode2 aria-hidden="true" className="git-file-icon"/>
+    {actions.onReview
+      ? <button type="button" className="git-file-name" title={path} aria-label={`${t('git.review')} ${path}`} onClick={() => actions.onReview?.(entry.id)}>{path.split('/').pop()}</button>
+      : <label className="git-file-name" htmlFor={checkId} title={path}>{path.split('/').pop()}</label>}
+    <span className={`git-status ${allowed ? 'git-status-modified' : 'git-status-blocked'}`} title={status} aria-label={status}>{code === '?' ? 'U' : code}</span>
+    {actions.onOpenDocument && <button type="button" className="git-action" aria-label={`${t('git.openFile')} ${path}`} title={`${t('git.openFile')} ${path}`} disabled={!entry.relativePath} onClick={() => { if (entry.relativePath) actions.onOpenDocument?.(entry); }}><ExternalLink aria-hidden="true"/></button>}
+    <button type="button" className="git-action git-stage-action" disabled={disabled || !allowed} title={entry.disabledReason || action} aria-label={action} onClick={() => actions.onAction([entry.id])}><ActionIcon aria-hidden="true"/></button>
+  </li>;
+});
+
+export function GitChangesTree(props: GitChangesTreeProps) {
+  const { entries, layer, selectedIds, query, collapsed, disabled = false, preparing, onToggle, onAction, onSelect } = props;
+  const t = useT();
+  const normalized = query.trim().toLocaleLowerCase();
+  const searching = !!normalized;
+  const { root, eligible, total } = useMemo(() => buildChanges(entries, layer, normalized), [entries, layer, normalized]);
+  const rows = useMemo(() => expandedRows(root, collapsed, searching), [root, collapsed, searching]);
+  const { list, start, end, style } = useGitWindow(rows.length);
+  const checked = useMemo(() => new Set(selectedIds), [selectedIds]);
+  // Explicit selections survive filtering. Folder actions only use matches.
+  const selected = eligible.filter(id => checked.has(id));
+  const matching = searching ? root.ids.filter(id => checked.has(id)).length : selected.length;
+  const hidden = selected.length - matching;
+  const expanded = searching || collapsed[''] !== true;
+  const ActionIcon = layer === 'index' ? Minus : Plus;
+  const action = t(layer === 'index' ? 'git.unstageSelected' : 'git.stageSelected');
+  const anchor = useRef<string | null>(null);
+  const latest = useRef(props);
+  const canReview = !!props.onReview;
+  const canOpenDocument = !!props.onOpenDocument;
+  useLayoutEffect(() => { latest.current = props; });
+  // Memoized files must still review against the latest snapshot revision.
+  const actions = useMemo<FileActions>(() => ({
+    onReview: canReview ? id => latest.current.onReview?.(id) : undefined,
+    onOpenDocument: canOpenDocument ? entry => latest.current.onOpenDocument?.(entry) : undefined,
+    onAction: ids => latest.current.onAction(ids),
+    check(id, value, range) {
+      const previous = anchor.current;
+      anchor.current = id;
+      if (range && previous) {
+        const ids = rows.flatMap(row => 'entry' in row && selectable(row.entry, layer) ? [row.entry.id] : []);
+        const from = ids.indexOf(previous), to = ids.indexOf(id);
+        if (from >= 0 && to >= 0) {
+          latest.current.onSelect(ids.slice(Math.min(from, to), Math.max(from, to) + 1), value);
+          return;
+        }
+      }
+      latest.current.onSelect(id, value);
+    },
+  }), [rows, layer, canReview, canOpenDocument]);
+
+  return <section role="group" aria-label={t(layerLabels[layer])} className="git-change-section">
+    <div className="git-section-heading">
+      {total > 1 && <GroupCheck ids={root.ids} count={matching} disabled={disabled}
+        label={t(searching ? 'git.selectMatches' : 'git.selectAll')} onSelect={onSelect} />}
+      <button type="button" className="git-section-toggle" disabled={searching} aria-label={t(layerLabels[layer])} aria-expanded={expanded} onClick={() => onToggle('')}>
+        {expanded ? <ChevronDown aria-hidden="true"/> : <ChevronRight aria-hidden="true"/>}
+        <span title={t(layerLabels[layer])}>{t(layer === 'worktree' ? 'git.changes' : 'git.index')}</span><small>{total}</small>
+      </button>
+      {selected.length > 0 && <button type="button" className="git-clear" aria-label={t('git.clearSelection')} title={t('git.clearSelection')}
+        disabled={disabled} onClick={() => { anchor.current = null; onSelect(selected, false); }}><X aria-hidden="true"/></button>}
+      <button type="button" className="git-action git-batch" title={action} aria-label={action}
+        disabled={disabled || !selected.length} onClick={() => onAction(selected)}>
+        {preparing ? <LoaderCircle aria-hidden="true" className="animate-spin"/> : <ActionIcon aria-hidden="true"/>}
+        {selected.length > 0 && <><span>{t(layer === 'index' ? 'git.operation.unstage' : 'git.operation.stage')}</span>{selected.length}</>}
+      </button>
+      {hidden > 0 && <p role="status" className="git-hidden-count">{t('git.hiddenSelection', { count: hidden })}</p>}
+    </div>
+    {expanded && <ul className="git-tree-list" ref={list} style={style}>
+      {rows.slice(start, end).map((row, i) => {
+        const position = start + i + 1;
+        if ('entry' in row) return <FileRow key={'file:' + row.entry.id} entry={row.entry} position={position} size={rows.length}
+          layer={layer} depth={row.depth} disabled={disabled} checked={checked.has(row.entry.id)} actions={actions} />;
+        const { folder, expanded: open } = row;
+        const picked = folder.ids.filter(id => checked.has(id));
+        // A partially selected folder must not silently add unchecked siblings.
+        const ids = picked.length ? picked : folder.ids;
+        const label = `${t(layer === 'index' ? 'git.unstageFolder' : 'git.stageFolder')} ${folder.path} (${ids.length})`;
+        const FolderIcon = open ? FolderOpen : Folder;
+        return <li key={'folder:' + folder.path} className="git-tree-row" style={{ paddingLeft: indent(row.depth) }}
+          aria-posinset={position} aria-setsize={rows.length}>
+          {total > 1 && <GroupCheck ids={folder.ids} count={picked.length} disabled={disabled}
+            label={`${t('git.selectFolder')} ${folder.path}`} onSelect={onSelect} />}
+          <button type="button" className="git-folder-toggle" disabled={searching} aria-label={folder.path} aria-expanded={open} title={folder.path} onClick={() => onToggle(folder.path)}>
+            {open ? <ChevronDown aria-hidden="true"/> : <ChevronRight aria-hidden="true"/>}<FolderIcon aria-hidden="true"/>
+            <span>{folder.name}</span><small>{picked.length > 0 && `${picked.length}/`}{folder.count}</small>
           </button>
           <button type="button" className="git-action" aria-label={label} title={label} disabled={disabled || !ids.length} onClick={() => onAction(ids)}><ActionIcon aria-hidden="true"/></button>
-        </div>
-        {expanded && renderNode(folder, depth + 1)}
-      </li>;
-    })}
-    {node.files.sort((a,b) => sort(display(a),display(b))).map(entry => {
-      const path = display(entry); const action = `${t(layer === 'index' ? 'git.unstageFile' : 'git.stageFile')} ${path}`;
-      const code = layer === 'index' ? entry.indexCode : entry.worktreeCode;
-      const status = entry.disabledReason || t(entry.kind === 'untracked' ? 'git.status.untracked' : 'git.status.changed');
-      return <li key={entry.id} className="git-tree-row" style={{ paddingLeft: 8 + Math.min(depth, 6) * 12 }} title={entry.originalPath ? `${entry.originalPath} → ${path}` : path}>
-        <input type="checkbox" aria-label={`${t(selectionLabels[layer])} ${path}`} checked={selectedIds.includes(entry.id)} disabled={disabled || !eligible(entry)} onChange={event => onSelect(entry.id, event.target.checked)}/>
-        <FileCode2 aria-hidden="true" className="git-file-icon"/>
-        <button type="button" className="git-file-name" title={path} aria-label={`${t('git.review')} ${path}`} onClick={() => onReview(entry.id)}>{path.split('/').pop()}</button>
-        <span className={`git-status ${eligible(entry) ? 'git-status-modified' : 'git-status-blocked'}`} title={status} aria-label={status}>{code === '?' ? 'U' : code}</span>
-        <button type="button" className="git-action" aria-label={`${t('git.openFile')} ${path}`} title={`${t('git.openFile')} ${path}`} disabled={!entry.relativePath} onClick={() => { if (entry.relativePath) onOpenDocument(entry); }}><ExternalLink aria-hidden="true"/></button>
-        <button type="button" className="git-action git-stage-action" disabled={disabled || !eligible(entry)} title={entry.disabledReason || action} aria-label={action} onClick={() => onAction([entry.id])}><ActionIcon aria-hidden="true"/></button>
-      </li>;
-    })}
-  </ul>;
-  const expanded = searching || collapsed[''] !== true;
-  return <section role="group" aria-label={t(layerLabels[layer])} className="git-change-section">
-    <div className="git-section-heading"><button type="button" className="git-section-toggle" disabled={searching} aria-label={t(layerLabels[layer])} aria-expanded={expanded} onClick={() => onToggle('')}>
-      {expanded ? <ChevronDown aria-hidden="true"/> : <ChevronRight aria-hidden="true"/>}<span>{t(layerLabels[layer])}</span><small>{inLayer.length}</small>
-    </button><button type="button" className="git-action" title={t(layer === 'index' ? 'git.unstageSelected' : 'git.stageSelected')} aria-label={t(layer === 'index' ? 'git.unstageSelected' : 'git.stageSelected')} disabled={disabled || !selected.length} onClick={() => onAction(selected)}><ActionIcon aria-hidden="true"/></button></div>
-    {expanded && renderNode(root, 0)}
+        </li>;
+      })}
+    </ul>}
   </section>;
 }

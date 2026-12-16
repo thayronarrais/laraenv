@@ -26,7 +26,11 @@ Fixe até dois comandos para executá-los diretamente da lista. Em **Adicionar c
 
 ## Atalhos da lista e tema
 
-Use **Personalizar ações** para escolher os dois atalhos exibidos em cada linha: editor, navegador, terminal ou pasta. Se preferir apenas um atalho, ou nenhum, escolha **Oculto** nos espaços que não deseja usar. A escolha vale para todos os projetos e fica salva neste dispositivo; não é uma preferência sincronizada na nuvem. O editor e o terminal respeitam suas preferências existentes de aplicativo e comandos personalizados.
+Use **Personalizar ações** para escolher até dois atalhos por linha entre editor, navegador, terminal, Git e pasta. Escolha **Oculto** nos espaços que não deseja usar. A escolha vale para todos os projetos e fica salva neste dispositivo. O editor e o terminal respeitam suas preferências de aplicativo e comandos personalizados.
+
+Para atualizar um projeto, selecione a linha e abra a aba **Git** nos detalhes. Confira a branch e o destino remoto e clique em **Pull**. O atalho **Git** abre essa mesma aba diretamente, sem iniciar um terminal ou executar o Pull.
+
+Para escolher os arquivos do próximo commit, abra **Git → Alterações locais**. Marque uma pasta inteira ou clique no nome de cada arquivo. Use **Shift + clique** para selecionar um intervalo. O contador da pasta mostra quantos arquivos estão marcados. Clique em **Preparar** e confira **Alterações preparadas** antes de fazer o commit. Arquivos que já estavam preparados também entram no commit. Use **−** para retirar um deles sem perder as edições no disco.
 
 Os atalhos aparecem na ordem escolhida. Escolher um atalho que já está no outro espaço troca suas posições. **Restaurar padrão** volta à combinação editor e navegador.
 

@@ -170,17 +170,29 @@ func (s *Service) discover(ctx context.Context, source workspacefiles.ContextRef
 		}
 		return a, issue(code, errors.New("context has no Git marker"))
 	}
-	query := func(args ...string) (string, Result) {
-		r := s.run(ctx, info.CanonicalRoot, args, nil, structuredLimit, nil)
-		if problem := commandIssue(r); problem.Code != "" {
-			return "", problem
-		}
-		return strings.TrimSuffix(strings.TrimSuffix(string(r.Stdout), "\n"), "\r"), Result{}
-	}
-	top, problem := query("rev-parse", "--show-toplevel")
-	if problem.Code != "" {
+	// All paths come from one discovery of the same checkout. Git omits
+	// --show-superproject-working-tree entirely outside a submodule.
+	paths := s.run(ctx, info.CanonicalRoot, []string{
+		"rev-parse", "--path-format=absolute", "--show-toplevel", "--show-superproject-working-tree",
+		"--absolute-git-dir", "--git-common-dir", "--git-path", "index",
+	}, nil, structuredLimit, nil)
+	if problem := commandIssue(paths); problem.Code != "" {
 		return a, problem
 	}
+	lines := strings.Split(strings.TrimSuffix(string(paths.Stdout), "\n"), "\n")
+	if len(lines) == 5 {
+		return a, issue("unavailable", errors.New("submodule contexts are unsupported"))
+	}
+	if len(lines) != 4 {
+		return a, issue("unsupported_format", errors.New("Unexpected Git repository paths"))
+	}
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+		if !filepath.IsAbs(lines[i]) || strings.ContainsAny(lines[i], "\r\x00") {
+			return a, issue("unsupported_format", errors.New("Git returned an invalid repository path"))
+		}
+	}
+	top, gitPath, commonPath, indexPath := lines[0], lines[1], lines[2], lines[3]
 	topRoot, topID, err := workspacefiles.OpenDirectoryIdentity(top)
 	if err != nil {
 		return a, issue("repository_changed", err)
@@ -194,21 +206,6 @@ func (s *Service) discover(ctx context.Context, source workspacefiles.ContextRef
 	if topID != ownID {
 		return a, issue("unavailable", errors.New("workspace root must equal repository root"))
 	}
-	super, problem := query("rev-parse", "--show-superproject-working-tree")
-	if problem.Code != "" {
-		return a, problem
-	}
-	if super != "" {
-		return a, issue("unavailable", errors.New("submodule contexts are unsupported"))
-	}
-	gitPath, problem := query("rev-parse", "--absolute-git-dir")
-	if problem.Code != "" {
-		return a, problem
-	}
-	commonPath, problem := query("rev-parse", "--path-format=absolute", "--git-common-dir")
-	if problem.Code != "" {
-		return a, problem
-	}
 	a.git, a.gitID, err = workspacefiles.OpenDirectoryIdentity(gitPath)
 	if err != nil {
 		return a, issue("repository_changed", err)
@@ -216,13 +213,6 @@ func (s *Service) discover(ctx context.Context, source workspacefiles.ContextRef
 	a.common, a.commonID, err = workspacefiles.OpenDirectoryIdentity(commonPath)
 	if err != nil {
 		return a, issue("repository_changed", err)
-	}
-	indexPath, problem := query("rev-parse", "--path-format=absolute", "--git-path", "index")
-	if problem.Code != "" {
-		return a, problem
-	}
-	if !filepath.IsAbs(indexPath) {
-		return a, issue("unsupported_format", errors.New("Git returned a relative index path"))
 	}
 	a.indexPath = filepath.Clean(indexPath)
 	a.ref = RepositoryRef{Context: source, RootKey: info.RootKey, RepositoryKey: digest(info.RootKey, a.gitID.CanonicalPath, a.gitID.PhysicalID, a.commonID.CanonicalPath, a.commonID.PhysicalID, a.markerID, a.markerTarget, a.indexPath)}

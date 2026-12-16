@@ -61,6 +61,9 @@ func TestSourceControlDiffFacade(t *testing.T) {
 
 func TestSourceControlOperationFacade(t *testing.T) {
 	a := &App{}
+	if a.StartSourceControlPull(sourcecontrol.PullRequest{}).Code != "unavailable" {
+		t.Fatal("pull must require the source control service")
+	}
 	if a.StartSourceControlStage(sourcecontrol.FilesRequest{}).Code != "unavailable" || a.StartSourceControlUnstage(sourcecontrol.FilesRequest{}).Code != "unavailable" || a.GetSourceControlOperation("id").Code != "unavailable" || a.CancelSourceControlOperation("id").Code != "unavailable" {
 		t.Fatal("unavailable facade did not return a structured problem")
 	}
@@ -80,6 +83,11 @@ func TestSourceControlOperationFacade(t *testing.T) {
 			t.Fatalf("authority changed: %#v %#v", result, received)
 		}
 	}
+	received = workspacefiles.ContextRef{}
+	pull := sourcecontrol.PullRequest{Repository: req.Repository, Upstream: "origin/main"}
+	if result := a.StartSourceControlPull(pull); result.Code != "repository_changed" || received != req.Repository.Context {
+		t.Fatalf("pull authority changed: %#v %#v", result, received)
+	}
 	if a.GetSourceControlOperation("missing").Code != "operation_unknown" || a.CancelSourceControlOperation("missing").Code != "operation_unknown" {
 		t.Fatal("registry result lost")
 	}
@@ -95,6 +103,9 @@ func TestSourceControlSatelliteMutationRejected(t *testing.T) {
 			if r := start(req); r.Code != "unavailable" || opened {
 				t.Fatalf("%s mutates: %#v opened=%v", role, r, opened)
 			}
+		}
+		if a.StartSourceControlPull(sourcecontrol.PullRequest{Repository: req.Repository, Upstream: "origin/main"}).Code != "unavailable" || opened {
+			t.Fatal("satellite admitted pull")
 		}
 		api, ok := any(a).(interface {
 			StartSourceControlCommit(sourcecontrol.CommitRequest) sourcecontrol.Result

@@ -4,11 +4,11 @@ import { useT } from '../lib/i18n';
 import PortalMenu from './PortalMenu';
 import './ProjectQuickActions.css';
 
-export type ProjectQuickAction = 'editor' | 'browser' | 'terminal' | 'folder' | 'none';
+export type ProjectQuickAction = 'editor' | 'browser' | 'terminal' | 'git' | 'folder' | 'none';
 type ShortcutSlots = [ProjectQuickAction, ProjectQuickAction];
 const storageKey = 'laraenv.projectsQuickActions';
 const defaults: ShortcutSlots = ['editor', 'browser'];
-const choices: ProjectQuickAction[] = ['editor', 'browser', 'terminal', 'folder', 'none'];
+const choices: ProjectQuickAction[] = ['editor', 'browser', 'terminal', 'git', 'folder', 'none'];
 
 function readShortcuts(): ShortcutSlots {
   try {
@@ -48,7 +48,7 @@ export function ProjectActionsPicker({ open, onToggle, onClose, actions, saveFai
   const id = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const labels: Record<ProjectQuickAction, string> = {
-    editor: t('projects.common.editorFallback'), browser: t('projects.row.browser'),
+    editor: t('projects.common.editorFallback'), browser: t('projects.row.browser'), git: t('workspace.navigation.git'),
     terminal: t('projects.workspace.actionTerminal'), folder: t('projects.workspace.actionFolder'), none: t('projects.workspace.actionNone'),
   };
   const close = () => { onClose(); buttonRef.current?.focus(); };

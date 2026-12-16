@@ -27,6 +27,10 @@ type CommandResult struct {
 }
 type commandRunner func(context.Context, string, []string, []byte, int64, func(string, string)) CommandResult
 
+// Fetches initiated from the UI must not open askpass or credential dialogs.
+// Other operations, such as a user-signed commit, retain their own settings.
+type nonInteractiveFetch struct{}
+
 // boundedBuffer always accepts all bytes so exec continues draining both pipes.
 type boundedBuffer struct {
 	data     []byte
@@ -129,6 +133,11 @@ func run(ctx context.Context, dir string, args []string, stdin []byte, stdoutLim
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = gitEnvironment()
+	if ctx.Value(nonInteractiveFetch{}) == true {
+		// The runner has no interactive stdin or console. Disable the GUI
+		// fallbacks too, preserving the user's configured SSH host and key.
+		cmd.Env = append(cmd.Env, "GIT_ASKPASS=", "SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never")
+	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	cmd.WaitDelay = 2 * time.Second
 	out := &boundedBuffer{limit: stdoutLimit}

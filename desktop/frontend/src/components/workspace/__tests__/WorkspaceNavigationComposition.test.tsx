@@ -28,6 +28,7 @@ vi.mock('../../documents/DocumentWorkspace', () => ({DocumentWorkspace: (props:a
  mock.controller = controller;
  useEffect(() => {mock.documentMounts++;return () => {mock.documentUnmounts++;};}, []);
  return <div data-testid="documents-mock" onFocusCapture={onClaimDocuments} onPointerDownCapture={onClaimDocuments}>
+ <button onClick={props.onHide}>workspace.navigation.hideEditor</button>
  <input aria-label="source input" />
  <button onClick={() => controller.edit(controller.buffers[0].id,'unsaved')}>Edit buffer</button><button>Preview button</button>
  <button onClick={() => controller.closeTab(controller.activeTabId)}>Close document</button><span>{controller.buffers[0]?.text}</span></div>;
@@ -95,19 +96,43 @@ it('navigator typing owns shortcuts and explicit terminal request releases navig
  await act(async () => mock.terminalProps.onActiveSurfaceChange('terminal'));expect(document.activeElement).not.toBe(field);expect(mock.terminalProps.activeSurface).toBe('terminal');
 });
 it('stable dock/drawer sizing uses outer area and retains preferred widths while actual split changes at719/720',async () => {
- await go();await measure(1138,'workspace-navigation-area');await measure(838);expect(nav().parentElement!.style.width).toBe('300px');
- await measure(772,'workspace-navigation-area');await measure(772);expect(nav().parentElement!.style.width).toBe('0px');expect(nav().style.width).toBe('300px');
+ await go();await toolbar('files');await measure(1138,'workspace-navigation-area');await measure(838);expect(nav().parentElement!.style.width).toBe('300px');
+ await measure(772,'workspace-navigation-area');await measure(472);expect(nav().parentElement!.style.width).toBe('300px');expect(nav().style.width).toBe('300px');
+ await measure(640,'workspace-navigation-area');expect(nav().parentElement!.style.width).toBe('240px');
+ await measure(639,'workspace-navigation-area');expect(nav().parentElement!.style.width).toBe('0px');
+ await measure(1072,'workspace-navigation-area');await measure(772);
  const docs=host.querySelector<HTMLElement>('[data-testid="document-surface"]')!;expect(docs.style.width).toContain('400px');expect(mock.controller.panelPercent).toBe(45);
- await click('workspace.navigation.hide');await measure(772,'workspace-navigation-area');await toolbar('files');expect(nav().parentElement!.style.width).toBe('0px');
+ await click('workspace.navigation.hide');await measure(772,'workspace-navigation-area');await toolbar('files');expect(nav().parentElement!.style.width).toBe('300px');
  await measure(719);expect(host.querySelector('[data-testid="workspace-surfaces"] [role="tablist"]')).not.toBeNull();await measure(720);expect(host.querySelector('[data-testid="workspace-surfaces"] [role="tablist"]')).toBeNull();
  expect(JSON.parse(localStorage.getItem('laraenv.workspaceNavigation')!).sidebarWidth).toBe(300);
 });
-it.each(['file','diff'])('opening a %s reveals editor and closes narrow drawer without retargeting document model',async kind => {
- await go();await measure(772,'workspace-navigation-area');await measure(772);await click('workspace.navigation.hideEditor');
+it.each(['file','diff'])('opening a %s keeps the navigator docked and switches just the narrow work area',async kind => {
+ await go();await measure(772,'workspace-navigation-area');await measure(472);await toolbar('files');await click('workspace.navigation.hideEditor');
  await act(async () => mock.terminalProps.onWorkspaceSelectionChange({kind:'local',context:{kind:'project',projectName:'demo'}}));
  await toolbar(kind==='file'?'files':'git');expect(mock.controller.visible).toBe(false);
  if(kind==='file') await click('readme.md'); else await act(async () => host.querySelector<HTMLButtonElement>('#workspace-panel-git button[aria-label="git.review readme.md"]')!.click());
- expect(mock.controller.visible).toBe(true);expect(nav().style.display).toBe('none');expect(mock.terminalProps.activeSurface).toBe('documents');
+ expect(mock.controller.visible).toBe(true);expect(nav().style.display).not.toBe('none');expect(mock.terminalProps.activeSurface).toBe('documents');
+ expect(host.querySelector<HTMLElement>('[data-testid="terminal-surface"]')!.style.display).toBe('none');
+ await click('terminal.app.terminalLabel');
+ expect(host.querySelector<HTMLElement>('[data-testid="terminal-surface"]')!.style.display).toBe('block');
+ expect(mock.mounts).toBe(1);expect(mock.documentMounts).toBe(1);
+});
+it('keeps restored files out of the agent and Git views without discarding edits',async () => {
+ await go();
+ const surface=host.querySelector<HTMLElement>('[data-testid="document-surface"]')!;
+ expect(surface.style.display).toBe('none');
+ await toolbar('files');expect(surface.style.display).toBe('block');
+ await click('Edit buffer');await toolbar('git');expect(surface.style.display).toBe('none');
+ await toolbar('agents');expect(surface.style.display).toBe('none');
+ await toolbar('files');expect(surface.style.display).toBe('block');
+ expect(mock.controller.buffers[0].text).toBe('unsaved');expect(mock.documentMounts).toBe(1);
+});
+it('returns the terminal to full width after closing the last file',async () => {
+ await go();await toolbar('files');await click('Close document');
+ expect(host.querySelector<HTMLElement>('[data-testid="document-surface"]')!.style.display).toBe('none');
+ expect(host.querySelector<HTMLElement>('[data-testid="terminal-surface"]')!.style.display).toBe('block');
+ expect(host.querySelector('[aria-label="workspace.navigation.showEditor"]')).toBeNull();
+ expect(mock.mounts).toBe(1);
 });
 it('global staging decision survives navigation and blocks terminal claims, custom commands and competing shutdown',async () => {
  await go();await click('Edit buffer');await act(async () => mock.terminalProps.onWorkspaceSelectionChange({kind:'local',context:{kind:'project',projectName:'demo'}}));await toolbar('git');await click('git.stageFile readme.md');

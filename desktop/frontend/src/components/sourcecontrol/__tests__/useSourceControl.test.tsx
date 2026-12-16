@@ -4,7 +4,7 @@ import { renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useSourceControl } from '../useSourceControl';
 import type { SourceControlAPI } from '../api';
-import type { GitEntry, GitOperation, GitStatusSnapshot, OperationEvent, StagePermit } from '../types';
+import { pullBlockReason, type GitEntry, type GitOperation, type GitResult, type GitStatusSnapshot, type OperationEvent, type StagePermit } from '../types';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 const context = (name = 'a') => ({ kind: 'project' as const, projectName: name });
 const entry = (id = 'one'): GitEntry => ({ id, relativePath: id, originalPath: '', displayPath: id, indexCode: 'M', worktreeCode: 'M', kind: 'tracked', submoduleState: '', headOID: 'head', indexOID: 'index', headMode: '100644', indexMode: '100644', worktreeMode: '100644', canStage: true, canUnstage: true, disabledReason: '' });
@@ -14,7 +14,7 @@ const ok = <T,>(value: T) => ({ code: 'ok' as const, value });
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
 function fakeAPI() {
   let listener: (event: OperationEvent) => void = () => {};
-  const api: SourceControlAPI = { resolve: vi.fn(async c => ok(snapshot(c.kind === 'project' ? c.projectName : 'a'))), status: vi.fn(async r => ok(snapshot(r.repositoryKey))), diff: vi.fn(), stage: vi.fn(async r => ok(operation(r.repositoryKey, 'running', 'stage'))), unstage: vi.fn(async r => ok(operation(r.repositoryKey, 'running', 'unstage'))), commit: vi.fn(async r => ok(operation(r.repositoryKey))), push: vi.fn(async r => ok(operation(r.repositoryKey, 'running', 'push'))), operation: vi.fn(async () => ok(operation())), cancel: vi.fn(async () => ok(operation('a', 'cancelled'))), subscribeOperations: vi.fn(l => { listener = l; return () => { listener = () => {}; }; }) };
+  const api: SourceControlAPI = { resolve: vi.fn(async c => ok(snapshot(c.kind === 'project' ? c.projectName : 'a'))), status: vi.fn(async r => ok(snapshot(r.repositoryKey))), diff: vi.fn(), stage: vi.fn(async r => ok(operation(r.repositoryKey, 'running', 'stage'))), unstage: vi.fn(async r => ok(operation(r.repositoryKey, 'running', 'unstage'))), commit: vi.fn(async r => ok(operation(r.repositoryKey))), push: vi.fn(async r => ok(operation(r.repositoryKey, 'running', 'push'))), pull: vi.fn(async r => ok(operation(r.repositoryKey, 'running', 'pull'))), operation: vi.fn(async () => ok(operation())), cancel: vi.fn(async () => ok(operation('a', 'cancelled'))), subscribeOperations: vi.fn(l => { listener = l; return () => { listener = () => {}; }; }) };
   return { api, emit: (op: GitOperation) => listener({ operationId: op.id, repository: op.repository, sequence: op.sequence, state: op.state, stream: '', chunk: '' }) };
 }
 async function mount(fake = fakeAPI(), beforeStage?: (s: GitStatusSnapshot, e: GitEntry[]) => Promise<StagePermit | null>) {
@@ -22,6 +22,68 @@ async function mount(fake = fakeAPI(), beforeStage?: (s: GitStatusSnapshot, e: G
   const hook = renderHook(p => useSourceControl(p), { initialProps: props }); await act(async () => {}); return { ...hook, ...fake, props };
 }
 afterEach(() => vi.useRealTimers());
+it('keeps immutable entries stable while selecting in batches, typing and polling unchanged data', async () => {
+  const fake = fakeAPI();
+  const initial = snapshot();
+  initial.entries[1].canStage = false;
+  vi.mocked(fake.api.resolve).mockResolvedValue(ok(Object.freeze(initial)));
+  const h = await mount(fake);
+  const before = h.result.current.snapshot!;
+  initial.entries[0].relativePath = 'external mutation';
+  act(() => {
+    h.result.current.select('worktree', ['one', 'missing', 'two', 'one'], true);
+    h.result.current.select('index', ['two', 'one'], true);
+    h.result.current.setMessage('partial');
+  });
+  expect(h.result.current.snapshot).toBe(before);
+  expect(before.entries[0].relativePath).toBe('one');
+  expect(Object.isFrozen(before.entries[0])).toBe(true);
+  expect(h.result.current.selectedWorktreeIds).toEqual(['one']);
+  expect(h.result.current.selectedIndexIds).toEqual(['two', 'one']);
+  expect(h.api.status).not.toHaveBeenCalled();
+  const next = snapshot();
+  next.entries[1].canStage = false;
+  vi.mocked(h.api.status).mockResolvedValue(ok(next));
+  await act(() => h.result.current.refresh());
+  expect(h.result.current.snapshot?.entries).toBe(before.entries);
+  next.entries[0].canStage = false;
+  await act(() => h.result.current.refresh());
+  expect(h.result.current.selectedWorktreeIds).toEqual([]);
+  expect(h.result.current.selectedIndexIds).toEqual(['two', 'one']);
+  h.unmount();
+});
+
+it('submits one clean batch and displays the authoritative result without extra status reads', async () => {
+  const gate = deferred<StagePermit>();
+  const h = await mount(fakeAPI(), () => gate.promise);
+  const after = snapshot('a', 'staged');
+  after.entries[0].worktreeCode = '.';
+  vi.mocked(h.api.operation).mockResolvedValue(ok({ ...operation('a', 'succeeded', 'stage'), afterSnapshot: after }));
+  act(() => h.result.current.select('worktree', ['one', 'two'], true));
+  let staging!: Promise<void>;
+  act(() => { staging = h.result.current.stage(['one', 'one']); });
+  expect(h.result.current.pending).toBe('stage');
+  await act(async () => { gate.resolve({ useCapturedSnapshot: true, validate: () => true }); await staging; });
+  expect(h.result.current.pending).toBeUndefined();
+  expect(h.api.stage).toHaveBeenCalledExactlyOnceWith(snapshot().repository, expect.objectContaining({ snapshotRevision: 's1' }), [{ entryId: 'one', diskRevision: '' }]);
+  expect(h.api.status).not.toHaveBeenCalled();
+  expect(h.result.current.snapshot?.snapshotRevision).toBe('staged');
+  expect(h.result.current.selectedWorktreeIds).toEqual(['two']);
+  h.unmount();
+});
+it('recovers a delayed batch by ID and rejects an after-snapshot for a different root', async () => {
+  const h = await mount();
+  vi.mocked(h.api.operation).mockResolvedValue(ok(operation('a', 'running', 'unstage')));
+  await act(() => h.result.current.unstage(['one']));
+  await act(() => h.result.current.refresh());
+  expect(h.api.status).not.toHaveBeenCalled();
+  vi.mocked(h.api.status).mockResolvedValue(ok(snapshot('a', 'current')));
+  vi.mocked(h.api.operation).mockResolvedValue(ok({ ...operation('a', 'succeeded', 'unstage'), afterSnapshot: snapshot('b', 'invalid') }));
+  await act(async () => { await h.result.current.refresh(); });
+  expect(h.api.status).toHaveBeenCalledExactlyOnceWith(snapshot().repository);
+  expect(h.result.current.snapshot?.snapshotRevision).toBe('current');
+  h.unmount();
+});
 it('ignores a late resolve after a context change', async () => {
   const fake = fakeAPI(); const slow = deferred<any>(); vi.mocked(fake.api.resolve).mockImplementation(c => c.kind === 'project' && c.projectName === 'a' ? slow.promise : Promise.resolve(ok(snapshot('b'))));
   const h = await mount(fake); h.rerender({ ...h.props, context: context('b') }); await act(async () => {});
@@ -89,6 +151,79 @@ it('preserves selections and message on start errors, dispatches unstage/push an
   await act(async () => h.result.current.unstage(['one'])); expect(h.api.unstage).toHaveBeenCalledWith(snapshot().repository, expect.objectContaining({ headOID: 'head' }), [{ entryId: 'one', diskRevision: '' }]);
   const target = { remoteId: 'remote', remoteBranch: 'refs/heads/topic/nested', setUpstream: true }; await act(async () => h.result.current.push(target)); expect(h.api.push).toHaveBeenCalledWith(snapshot().repository, expect.anything(), target);
   await act(async () => h.result.current.cancelOperation('op-a')); expect(h.result.current.operations).toMatchObject([{ state: 'cancelled' }]); h.unmount();
+});
+const pullSnapshot = (changes: Partial<GitStatusSnapshot> = {}): GitStatusSnapshot =>
+  ({ ...snapshot(), entries: [], upstream: 'origin/releases/stable', behind: 2, ...changes });
+it.each([
+  [{ upstream: '' }, 'git.pullNoUpstream'],
+  [{ upstream: '  ' }, 'git.pullNoUpstream'],
+  [{ detached: true }, 'git.pullDetached'],
+  [{ unborn: true }, 'git.pullDetached'],
+  [{ branch: '' }, 'git.pullDetached'],
+  [{ busy: true }, 'git.pullInProgress'],
+  [{ operationId: 'op-a' }, 'git.pullInProgress'],
+  [{ gitOperation: 'rebase' }, 'git.pullInProgress'],
+  [{ hasConflicts: true }, 'git.pullDirty'],
+  [{ entries: [{ ...entry(), worktreeCode: '.' }] }, 'git.pullDirty'],
+  [{ entries: [{ ...entry(), indexCode: '.' }] }, 'git.pullDirty'],
+  [{ entries: [{ ...entry(), kind: 'untracked', indexCode: '?', worktreeCode: '?' }] }, 'git.pullDirty'],
+  [{ ahead: 1, behind: 1 }, 'git.pullDiverged'],
+] satisfies [Partial<GitStatusSnapshot>, string][])('blocks pull for %j with %s even outside the UI', async (changes, reason) => {
+  const s = pullSnapshot(changes); const fake = fakeAPI();
+  vi.mocked(fake.api.resolve).mockResolvedValue(ok(s));
+  const h = await mount(fake);
+  expect(pullBlockReason(s)).toBe(reason);
+  await act(async () => h.result.current.pull());
+  expect(h.api.pull).not.toHaveBeenCalled(); h.unmount();
+});
+it('allows a fetch when ahead/behind are unknown or no upstream commits are currently known', () => {
+  expect(pullBlockReason(pullSnapshot({ countsKnown: false, ahead: 1, behind: 1 }))).toBeNull();
+  expect(pullBlockReason(pullSnapshot({ ahead: 1, behind: 0 }))).toBeNull();
+  expect(pullBlockReason(pullSnapshot({ ahead: 0, behind: 0 }))).toBeNull();
+});
+it('pulls the captured upstream once and refreshes the checkout without erasing a draft', async () => {
+  const fake = fakeAPI(); const s = pullSnapshot(); const start = deferred<GitResult<GitOperation>>();
+  vi.mocked(fake.api.resolve).mockResolvedValue(ok(s));
+  vi.mocked(fake.api.pull).mockReturnValue(start.promise);
+  vi.mocked(fake.api.operation).mockResolvedValue(ok(operation('a', 'running', 'pull')));
+  const h = await mount(fake);
+  act(() => h.result.current.setMessage('draft'));
+  let pulling!: Promise<void>;
+  act(() => { pulling = h.result.current.pull(); });
+  await act(async () => h.result.current.pull());
+  expect(h.api.pull).toHaveBeenCalledWith(s.repository, { snapshotRevision: 's1', indexRevision: 'i1', headOID: 'head', branch: 'main' }, 'origin/releases/stable');
+  await act(async () => { start.resolve(ok(operation('a', 'running', 'pull'))); await pulling; });
+  expect(h.result.current.operations).toMatchObject([{ kind: 'pull', state: 'running' }]);
+  await act(async () => h.result.current.pull());
+  expect(h.api.pull).toHaveBeenCalledOnce();
+  const finished = operation('a', 'succeeded', 'pull');
+  vi.mocked(h.api.operation).mockResolvedValue(ok(finished));
+  vi.mocked(h.api.status).mockResolvedValue(ok(pullSnapshot({ headOID: 'updated', behind: 0 })));
+  await act(async () => h.emit(finished));
+  expect(h.api.status).toHaveBeenCalledWith(s.repository);
+  expect(h.result.current).toMatchObject({ message: 'draft', snapshot: { headOID: 'updated', behind: 0 }, operations: [{ kind: 'pull', state: 'succeeded' }] });
+  h.unmount();
+});
+it('reports a stale pull without retrying against a different upstream', async () => {
+  const fake = fakeAPI(); vi.mocked(fake.api.resolve).mockResolvedValue(ok(pullSnapshot()));
+  vi.mocked(fake.api.pull).mockResolvedValue({ code: 'stale_snapshot', message: 'Upstream changed' });
+  const h = await mount(fake);
+  await act(async () => h.result.current.pull());
+  expect(h.result.current.error).toEqual({ code: 'stale_snapshot', message: 'Upstream changed' });
+  expect(h.api.pull).toHaveBeenCalledOnce(); expect(h.api.operation).not.toHaveBeenCalled(); h.unmount();
+});
+it('keeps an in-flight pull bound to the original checkout across project switches', async () => {
+  const fake = fakeAPI(); const start = deferred<GitResult<GitOperation>>();
+  vi.mocked(fake.api.resolve).mockResolvedValueOnce(ok(pullSnapshot()));
+  vi.mocked(fake.api.pull).mockReturnValue(start.promise);
+  vi.mocked(fake.api.operation).mockResolvedValue(ok(operation('a', 'succeeded', 'pull')));
+  const h = await mount(fake); let pulling!: Promise<void>;
+  act(() => { pulling = h.result.current.pull(); });
+  h.rerender({ ...h.props, context: context('b') }); await act(async () => {});
+  await act(async () => { start.resolve(ok(operation('a', 'running', 'pull'))); await pulling; });
+  expect(h.api.status).toHaveBeenCalledWith(snapshot('a').repository);
+  expect(h.result.current).toMatchObject({ snapshot: { repository: { repositoryKey: 'b' } }, operations: [], error: null });
+  h.unmount();
 });
 it('rejects an alias resolve started before terminal mutation recovery', async () => {
   const h = await mount(); act(() => h.result.current.setMessage('submitted')); await act(async () => h.result.current.commit());

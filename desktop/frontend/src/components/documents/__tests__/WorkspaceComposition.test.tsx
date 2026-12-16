@@ -63,7 +63,7 @@ beforeEach(async () => {
 afterEach(async () => {await act(async () => root.unmount());host.remove();vi.restoreAllMocks();});
 const mount = async () => {await act(async () => {root.render(<App/>);});};
 it('retains documents and PTYs when pages or terminal groups close', async () => {
- await mount(); await click('Terminal page'); await click('Edit buffer');
+ await mount(); await click('Terminal page'); await click('workspace.navigation.files'); await click('Edit buffer');
  await click('Dashboard page'); await click('Terminal page');
  await click('workspace.navigation.agents'); await click('workspace.navigation.agents');
  expect(mock.mounts).toBe(1);expect(mock.unmounts).toBe(0);
@@ -73,7 +73,7 @@ it('retains documents and PTYs when pages or terminal groups close', async () =>
  expect(mock.load).toHaveBeenCalledTimes(1);expect(mock.events.has('documents:shutdown-request')).toBe(true);
 });
 it('preview and dialogs retain document ownership even on another page', async () => {
- await mount();await click('Terminal page');
+ await mount();await click('Terminal page');await click('workspace.navigation.files');
  await act(async () => {[...host.querySelectorAll('button')].find(b => b.textContent === 'Preview button')!.focus();});
  expect(mock.terminalProps.activeSurface).toBe('documents');expect(mock.auto.blocked).toBe(true);
  await click('Edit buffer');await click('Dashboard page');
@@ -84,7 +84,7 @@ it('preview and dialogs retain document ownership even on another page', async (
  await click('documents.close.cancel');expect(mock.controller.buffers[0].text).toBe('unsaved');
 });
 it('uses available width at 719/720 with navigator open and keeps both trees mounted', async () => {
- await mount();await click('Terminal page');await measure(719);
+ await mount();await click('Terminal page');await click('workspace.navigation.files');await measure(719);
  const terminal = host.querySelector<HTMLElement>('[data-testid="terminal-surface"]');
  const documents = host.querySelector<HTMLElement>('[data-testid="document-surface"]');
  expect(terminal).not.toBeNull();expect(documents).not.toBeNull();
@@ -98,7 +98,7 @@ it.each(['detached','bar'] as const)('does not mount documents in %s windows',as
 });
 
 it('explicit terminal selection releases document input focus', async () => {
- await mount();await click('Terminal page');
+ await mount();await click('Terminal page');await click('workspace.navigation.files');
  const source = host.querySelector<HTMLInputElement>('[aria-label="source input"]')!;
  await act(async () => {source.focus();});
  expect(mock.terminalProps.activeSurface).toBe('documents');
@@ -107,7 +107,7 @@ it('explicit terminal selection releases document input focus', async () => {
 });
 
 it('reserves Ctrl+S for documents even when the palette uses that shortcut', async () => {
- mock.paletteHotkey='Ctrl+S';await mount();await click('Terminal page');
+ mock.paletteHotkey='Ctrl+S';await mount();await click('Terminal page');await click('workspace.navigation.files');
  const source = host.querySelector<HTMLInputElement>('[aria-label="source input"]')!;
  await act(async () => {source.focus();});
  const save = new KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true,cancelable:true});

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import Projects from '../Projects';
+import { snapshot } from '../../components/sourcecontrol/__tests__/uiFixtures';
 import { DialogProvider } from '../../components/dialogs/DialogProvider';
 import { I18nProvider } from '../../lib/i18n';
 
@@ -87,6 +88,27 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Projects workspace integration', () => {
+  it('opens the chosen project Git tab without a shell and pulls only after the user clicks', async () => {
+    const repo = snapshot();
+    repo.repository.context = { kind: 'project', projectName: 'alpha' };
+    repo.entries = []; repo.upstream = 'origin/main';
+    backend.api.InspectSourceControl.mockResolvedValue({ code: 'ok', snapshot: repo });
+    backend.api.StartSourceControlPull.mockResolvedValue({ code: 'busy', message: 'Already running' });
+    localStorage.setItem('laraenv.projectsQuickActions', JSON.stringify({ version: 1, actions: ['git', 'browser'] }));
+    const { onOpenTerminal, onRunCommand } = mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Git for alpha' }));
+    expect(screen.getByRole('tab', { name: 'Git' }).getAttribute('aria-selected')).toBe('true');
+    await screen.findByText('origin/main');
+    expect(backend.api.InspectSourceControl).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project', projectName: 'alpha' }));
+    expect(backend.api.StartSourceControlPull).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Pull' }));
+    await screen.findByText('Already running');
+    expect(backend.api.StartSourceControlPull).toHaveBeenCalledTimes(1);
+    expect(backend.api.StartSourceControlPull).toHaveBeenCalledWith(expect.objectContaining({
+      upstream: 'origin/main', repository: expect.objectContaining({ context: expect.objectContaining({ projectName: 'alpha' }) }),
+    }));
+    expect(onOpenTerminal).not.toHaveBeenCalled();expect(onRunCommand).not.toHaveBeenCalled();
+  });
   it('opens activity for a project in a collapsed workspace once and preserves its Env draft when navigation is cancelled', async () => {
     backend.api.ListProjects.mockResolvedValue([project('alpha'), project('beta'), project('project-00')]);
     backend.api.GetProjectWorkspaces.mockResolvedValue({

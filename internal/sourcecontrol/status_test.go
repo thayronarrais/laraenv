@@ -24,11 +24,74 @@ func TestStatusRemoteDestinations(t *testing.T) {
 		t.Fatalf("mirror not disabled: %#v", b.Remotes)
 	}
 	gitFixture(t, dir, "config", "--unset", "remote.origin.mirror")
-	gitFixture(t, dir, "config", "--add", "remote.origin.pushurl", "https://example.invalid/a")
+	gitFixture(t, dir, "config", "--add", "remote.origin.pushurl", "https://alice:secret")
 	gitFixture(t, dir, "config", "--add", "remote.origin.pushurl", "https://example.invalid/b")
 	c := snapshot(t, s.Status(context.Background(), a.Repository))
-	if c.Remotes[0].CanPush || c.Remotes[0].DisabledReason == "" {
-		t.Fatalf("multiple destinations enabled: %#v", c.Remotes)
+	if c.Remotes[0].CanPush || c.Remotes[0].DisabledReason == "" || strings.Contains(c.Remotes[0].DisplayURL, "secret") {
+		t.Fatal("multiple destinations enabled or not redacted")
+	}
+}
+
+func TestStatusKeepsDottedRemoteNamesAndEffectiveDestinations(t *testing.T) {
+	s, ref, dir := fixture(t)
+	defer s.Close()
+	gitFixture(t, dir, "remote", "add", "origin", "https://example.invalid/repo.git")
+	gitFixture(t, dir, "remote", "add", "origin.review", "review:topic.git")
+	gitFixture(t, dir, "config", "url.https://name:secret@example.invalid/.pushInsteadOf", "review:")
+	gitFixture(t, dir, "config", "remote.pushDefault", "origin.review")
+	before := snapshot(t, s.Inspect(context.Background(), ref))
+	if len(before.Remotes) != 2 || before.Remotes[0].Name != "origin" || before.Remotes[1].Name != "origin.review" ||
+		before.Remotes[1].DisplayURL != "https://[redacted]@example.invalid/topic.git" {
+		t.Fatalf("unexpected remote names or URL: %#v", before.Remotes)
+	}
+	gitFixture(t, dir, "config", "remote.origin.review.fetch", "+refs/heads/main:refs/remotes/origin.review/main")
+	after := snapshot(t, s.Status(context.Background(), before.Repository))
+	if len(after.Remotes) != 2 || before.Remotes[0].ID != after.Remotes[0].ID ||
+		before.Remotes[1].ID == after.Remotes[1].ID || before.SnapshotRevision == after.SnapshotRevision {
+		t.Fatal("configured refspec did not invalidate just the changed remote")
+	}
+}
+
+func TestStatusIncludesFetchRewriteWithFixedPushURL(t *testing.T) {
+	s, ref, dir := fixture(t)
+	defer s.Close()
+	gitFixture(t, dir, "remote", "add", "origin", "review:topic.git")
+	gitFixture(t, dir, "config", "remote.origin.pushurl", "https://example.invalid/push")
+	before := snapshot(t, s.Inspect(context.Background(), ref))
+	gitFixture(t, dir, "config", "url.https://name:secret@example.invalid/.insteadOf", "review:")
+	after := snapshot(t, s.Status(context.Background(), before.Repository))
+	if len(after.Remotes) != 1 || after.Remotes[0].DisplayURL != "https://example.invalid/push" ||
+		before.Remotes[0].ID == after.Remotes[0].ID || before.SnapshotRevision == after.SnapshotRevision {
+		t.Fatal("fetch URL rewrite must invalidate the reviewed remote without revealing its credentials")
+	}
+}
+
+func TestDispatchRejectsRemoteEditedDuringCheckoutScan(t *testing.T) {
+	s, source, dir := fixture(t)
+	defer s.Close()
+	gitFixture(t, dir, "remote", "add", "origin", t.TempDir())
+	ctx := context.Background()
+	snap := snapshot(t, s.Inspect(ctx, source))
+	a, problem := s.discover(ctx, source, &snap.Repository)
+	if problem.Code != "" {
+		t.Fatal(problem.Code)
+	}
+	defer a.close()
+	native := s.run
+	replacement := t.TempDir()
+	s.run = func(ctx context.Context, root string, args []string, in []byte, limit int64, emit func(string, string)) CommandResult {
+		result := native(ctx, root, args, in, limit, emit)
+		for _, arg := range args {
+			if arg == "ls-files" {
+				gitFixture(t, root, "config", "remote.origin.url", replacement)
+			}
+		}
+		return result
+	}
+	// Use a harmless local command if the final guard mistakenly dispatches it.
+	_, problem = s.dispatchReviewed(ctx, a, snap, []string{"rev-parse", "HEAD"}, nil, nil)
+	if problem.Code != "stale_snapshot" {
+		t.Fatalf("changed remote accepted: %s", problem.Code)
 	}
 }
 
@@ -124,6 +187,26 @@ func TestRepositoryLinkedMarkerReplacement(t *testing.T) {
 	}
 	if r := service.Status(context.Background(), old.Repository); r.Code != "repository_changed" {
 		t.Fatalf("%#v", r)
+	}
+}
+
+func TestStatusOnlyCombinesDeletedAndRecreatedPaths(t *testing.T) {
+	deleted := "1 D. N... 100644 000000 000000 " + strings.Repeat("a", 40) + " " + strings.Repeat("0", 40) + " file\x00"
+	created := "? file\x00"
+	for _, raw := range []string{deleted + created, created + deleted} {
+		snap, err := parseStatus([]byte(raw))
+		if err != nil || len(snap.Entries) != 1 {
+			t.Fatalf("recreated file rejected: %v", err)
+		}
+		e := snap.Entries[0]
+		if e.IndexCode != "D" || e.WorktreeCode != "?" || !e.CanStage || !e.CanUnstage {
+			t.Fatalf("lost a layer: %#v", e)
+		}
+	}
+	for _, raw := range []string{deleted + deleted, created + created, deleted + created + created, strings.Replace(deleted, "D.", "M.", 1) + created} {
+		if _, err := parseStatus([]byte(raw)); err == nil {
+			t.Fatal("invalid duplicate status accepted")
+		}
 	}
 }
 

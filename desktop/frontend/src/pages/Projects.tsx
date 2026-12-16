@@ -32,6 +32,9 @@ import ProjectsBrowser from "../components/ProjectsBrowser";
 import ProjectTagsModal from "../components/ProjectTagsModal";
 import ProjectCommands from "../components/ProjectCommands";
 import ProjectEnv from "../components/ProjectEnv";
+import { WorkspaceSourceControl } from "../components/sourcecontrol/SourceControlPanel";
+import type { SourceControlOptions } from "../components/sourcecontrol/useSourceControl";
+import type { DocumentBuffer } from "../components/documents/types";
 import ProjectTunnel from "../components/ProjectTunnel";
 import SiteDoctorModal from "../components/SiteDoctorModal";
 import AgentLauncherMenu, { type AgentID, type AgentProfile, type AgentLaunchDraft } from "../components/AgentLauncherMenu";
@@ -67,6 +70,8 @@ const COMMON_TLDS = ["test", "local", "dev", "localhost"];
 // The services that can serve a project. They share one exclusivity group,
 // so at most one of them is ever running.
 const WEB_SERVERS = ["nginx", "apache", "caddy"];
+const detailTabs = ['overview', 'env', 'git'] as const;
+type ProjectTab = typeof detailTabs[number];
 
 export default function Projects({
   flash,
@@ -78,6 +83,10 @@ export default function Projects({
   onOpenRuntimeDownloads,
   openNewProject,
   openProject,
+  active = true,
+  windowFocused = true,
+  buffers = [],
+  beforeStage,
   agentSessionsEnabled = false,
 }: {
   flash: (m: string) => void;
@@ -89,6 +98,10 @@ export default function Projects({
   onOpenRuntimeDownloads?: (kind: ProjectRuntimeKind, version?: string) => void;
   openNewProject?: { seq: number; kind?: string };
   openProject?: { seq: number; name: string };
+  active?: boolean;
+  windowFocused?: boolean;
+  buffers?: readonly DocumentBuffer[];
+  beforeStage?: SourceControlOptions['beforeStage'];
   agentSessionsEnabled?: boolean;
 }) {
   const t = useT();
@@ -135,7 +148,7 @@ export default function Projects({
   const [logsFor, setLogsFor] = useState<string | null>(null);
   const [appLogsFor, setAppLogsFor] = useState<string | null>(null);
   const [selectedName, setSelectedName] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<'overview' | 'env'>('overview');
+  const [detailTab, setDetailTab] = useState<ProjectTab>('overview');
   const envDirty = useRef(false);
   const confirmingEnv = useRef(false);
   const onEnvDirtyChange = useCallback((dirty: boolean) => { envDirty.current = dirty; }, []);
@@ -149,17 +162,17 @@ export default function Projects({
     } finally { confirmingEnv.current = false; }
   }, [dialogs, t]);
   const selectionFocusRef = useRef<HTMLElement | null>(null);
-  const selectProject = useCallback(async (name: string | null, dashboard = false) => {
-    if (name === selectedName) return;
+  const selectProject = useCallback(async (name: string | null, dashboard = false, tab: ProjectTab = 'overview') => {
+    if (name === selectedName && tab === 'overview') return;
     const trigger = document.activeElement;
     if (envDirty.current && !(await confirmDiscardEnv())) return;
     if (name !== null) selectionFocusRef.current = trigger instanceof HTMLButtonElement ? trigger : null;
     envDirty.current = false;
-    setDetailTab('overview');
+    setDetailTab(tab);
     setFromDashboard(dashboard);
     setSelectedName(name);
   }, [confirmDiscardEnv, selectedName]);
-  const selectDetailTab = async (tab: 'overview' | 'env') => {
+  const selectDetailTab = async (tab: ProjectTab) => {
     if (tab === detailTab || (envDirty.current && !(await confirmDiscardEnv()))) return;
     envDirty.current = false;
     setDetailTab(tab);
@@ -559,6 +572,8 @@ export default function Projects({
       p={p}
       onClose={() => void selectProject(null)}
       tab={detailTab} onSelectTab={selectDetailTab} onEnvDirtyChange={onEnvDirtyChange}
+      gitPanel={<WorkspaceSourceControl key={p.name} projectView buffers={buffers}
+        options={{ context: { kind: 'project', projectName: p.name }, active, windowFocused, beforeStage }} />}
       devStatus={devStatus[p.name]}
       phpVersions={phpVersions}
       nodeVersions={nodeVersions}
@@ -596,6 +611,7 @@ export default function Projects({
         setTermOpen(null);
         try {
           await SetProjectTerminal(p.name, kind);
+          if (narrowDetails) setSelectedName(null);
           onOpenTerminal(p.name, kind);
           refreshTerminals();
         } catch (e) { flash(t("projects.errors.generic", { message: String(e) })); }
@@ -684,6 +700,7 @@ export default function Projects({
       <div className={`projects-layout ${selectedProject && !narrowDetails ? 'with-detail' : ''} ${detailTab === 'env' ? 'with-env' : ''}`}>
         <div ref={listRef} className="projects-list-column">
           <ProjectsBrowser projects={items} selectedName={selectedName} onSelect={selectProject} keepHiddenSelection={fromDashboard}
+            onOpenGit={name => void selectProject(name, false, 'git')}
             tagFilter={tagFilter} onTagFilterChange={setTagFilter} defaultPhp={defaultPhp} defaultNode={defaultNode}
             onOpenEditor={async name => {
               try { await OpenProjectInEditor(name, ''); }
@@ -853,8 +870,9 @@ function ProjectDetailsSurface({ projectName, narrow, blocked, menuOpen, returnF
 
 function ProjectDetails(props: {
   p: Project;
-  tab: 'overview' | 'env';
-  onSelectTab: (tab: 'overview' | 'env') => void;
+  tab: ProjectTab;
+  gitPanel: ReactNode;
+  onSelectTab: (tab: ProjectTab) => void;
   onEnvDirtyChange: (dirty: boolean) => void;
   onClose: () => void;
   devStatus?: DevStatus;
@@ -953,22 +971,24 @@ function ProjectDetails(props: {
       </div>
     </header>
     <div className="project-detail-tabs" role="tablist" aria-label={t('projects.workspace.details')}>
-      {(['overview', 'env'] as const).map(tab => (
+      {detailTabs.map((tab, index) => (
         <button type="button" key={tab} role="tab" id={`project-tab-${tab}`} aria-controls={`project-panel-${tab}`}
           aria-selected={props.tab === tab} tabIndex={props.tab === tab ? 0 : -1}
           onClick={() => props.onSelectTab(tab)} onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
-            const next = event.key === 'Home' ? 'overview' : event.key === 'End' ? 'env' : tab === 'env' ? 'overview' : 'env';
+            const offset = event.key === 'ArrowLeft' ? -1 : 1;
+            const next = event.key === 'Home' ? detailTabs[0] : event.key === 'End' ? detailTabs[detailTabs.length - 1]
+              : detailTabs[(index + offset + detailTabs.length) % detailTabs.length];
             document.getElementById(`project-tab-${next}`)?.focus();
             props.onSelectTab(next);
           }}>
-          {tab === 'env' ? t('projects.env.tab') : t('projects.env.overview')}
+          {tab === 'git' ? t('workspace.navigation.git') : tab === 'env' ? t('projects.env.tab') : t('projects.env.overview')}
         </button>
       ))}
     </div>
     <div role="tabpanel" key={props.tab} id={`project-panel-${props.tab}`} aria-labelledby={`project-tab-${props.tab}`} className="project-details-scroll">
-      {props.tab === 'env' ? <ProjectEnv projectName={p.name} onDirtyChange={props.onEnvDirtyChange} /> : <>
+      {props.tab === 'git' ? props.gitPanel : props.tab === 'env' ? <ProjectEnv projectName={p.name} onDirtyChange={props.onEnvDirtyChange} /> : <>
       <section className="project-detail-section" aria-label={t('projects.workspace.quickLaunch')}>
         <h3>{t('projects.workspace.quickLaunch')}</h3>
         <div className="project-quick-launch">

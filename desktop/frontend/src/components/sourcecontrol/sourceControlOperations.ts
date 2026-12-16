@@ -2,7 +2,7 @@ import type { SourceControlAPI } from './api';
 import { immutableCopy } from './types';
 import type { GitOperation, GitResult, OperationEvent, RepositoryRef } from './types';
 
-export type OperationOrigin = { repository: RepositoryRef; generation: number; message?: string; messageVersion?: number };
+export type OperationOrigin = { repository: RepositoryRef; generation: number; snapshotGeneration?: number; message?: string; messageVersion?: number };
 export const isTerminal = (operation: GitOperation) => operation.state !== 'running' && operation.state !== 'cancelling';
 
 /** Events are hints: ID recovery supplies complete bounded output and terminal results. */

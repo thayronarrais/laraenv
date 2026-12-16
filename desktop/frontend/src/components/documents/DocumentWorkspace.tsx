@@ -1,4 +1,5 @@
 import { layerLabels } from '../sourcecontrol/labels';
+import { PanelRightClose } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../lib/i18n';
 import { workspaceDocumentApi } from './api';
@@ -17,9 +18,19 @@ function contextLabel(location: DocumentLocationRef | undefined, canonicalPath?:
   return rootName || `Agent ${location.context.sessionId.slice(0, 8)}`;
 }
 
-export type DocumentWorkspaceProps = { controller: DocumentController; reviews?: GitReviewController; context: WorkspaceContextRef | null; active?: boolean; onClaimDocuments(): void };
-export function DocumentWorkspace({ controller, reviews, context, onClaimDocuments }: DocumentWorkspaceProps): JSX.Element {
+export type DocumentWorkspaceProps = { controller: DocumentController; reviews?: GitReviewController; context: WorkspaceContextRef | null; active?: boolean; onClaimDocuments(): void; onHide?(): void };
+export function DocumentWorkspace({ controller, reviews, context, onClaimDocuments, onHide, active: visible }: DocumentWorkspaceProps): JSX.Element {
   const t = useT();
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Closing the last source tab can leave a review as the only open tab.
+    if (!controller.tabs.length && !controller.failedOpen && reviews?.tabs.length && !reviews.activeTabId) {
+      reviews.select(reviews.tabs[reviews.tabs.length - 1].id);
+    }
+  }, [controller.tabs.length, controller.failedOpen, reviews]);
+  useEffect(() => {
+    if (visible) strip.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [visible, controller.activeTabId, reviews?.activeTabId, reviews?.tabs]);
   const [externalError, setExternalError] = useState<{ scope: string; code: ProblemCode } | null>(null);
   const externalRequest = useRef(0);
   const owned = useRef(new Set<string>());
@@ -47,19 +58,23 @@ export function DocumentWorkspace({ controller, reviews, context, onClaimDocumen
     } catch { fail('io_error'); }
   };
   return <section className="flex h-full min-h-0 flex-col bg-[#12141b] text-white" aria-label={t('documents.title')} onPointerDownCapture={onClaimDocuments} onFocusCapture={onClaimDocuments}>
-    <div data-testid="document-tab-strip" className="flex min-w-0 overflow-x-auto border-b border-white/10">
+    <div className="flex min-w-0 shrink-0 items-center border-b border-white/10">
+    <div ref={strip} data-testid="document-tab-strip" className="flex min-w-0 flex-1 overflow-x-auto">
 
-      {controller.tabs.map(tab => <div key={tab.id} className={`flex shrink-0 items-center border-r border-white/10 text-xs ${tab.id === controller.activeTabId && !reviews?.activeTabId ? 'bg-white/10' : ''}`}>
+      {controller.tabs.map(tab => <div key={tab.id} aria-current={tab.id === controller.activeTabId && !reviews?.activeTabId} className="flex shrink-0 items-center border-r border-white/10 text-xs aria-[current=true]:bg-white/10">
         <button type="button" className="flex max-w-64 items-center gap-2 px-3 py-2" title={controller.buffers.find(b => b.id === tab.bufferId)?.snapshot.canonicalPath ?? `${tab.references[0]?.context.kind === 'project' ? tab.references[0].context.projectName : tab.references[0]?.context.sessionId}: ${tab.references[0]?.relativePath}`} onClick={() => { reviews?.clearActive(); controller.setActive(tab.id); }}>
           <span className="max-w-40 truncate">{tab.references[0]?.relativePath.split('/').pop()}{controller.buffers.find(b => b.id === tab.bufferId)?.dirty ? ' •' : ''}</span>
           <span className="max-w-24 truncate text-white/50">{contextLabel(controller.buffers.find(b => b.id === tab.bufferId)?.references[0] ?? tab.references[0], controller.buffers.find(b => b.id === tab.bufferId)?.snapshot.canonicalPath)}</span>
         </button>
         <button type="button" aria-label={`${t('documents.closeTab')} ${tab.references[0]?.relativePath}`} disabled={controller.handoffPending} className="px-2" onClick={() => void controller.closeTab(tab.id)}>×</button>
       </div>)}
-      {reviews?.tabs.map(tab => <div key={tab.id} className={`flex shrink-0 items-center border-r border-white/10 text-xs ${reviews.activeTabId === tab.id ? 'bg-white/10' : ''}`}>
+      {reviews?.tabs.map(tab => <div key={tab.id} aria-current={reviews.activeTabId === tab.id} className="flex shrink-0 items-center border-r border-white/10 text-xs aria-[current=true]:bg-white/10">
         <button type="button" className="max-w-80 truncate px-3 py-2" aria-label={`${tab.relativePath || t('git.review')} · ${t(layerLabels[tab.layer])} · ${tab.root.label} · ${tab.root.path}`} title={`${tab.root.path.replace(/[\\/]$/, '')}/${tab.relativePath}`} onClick={() => reviews.select(tab.id)}>{tab.relativePath || t('git.review')} · {t(layerLabels[tab.layer])} · {tab.root.label}</button>
         <button type="button" className="px-2" aria-label={`${t('git.closeReview')} ${tab.relativePath} · ${tab.root.label} · ${tab.root.path}`} onClick={() => reviews.close(tab.id)}>×</button>
       </div>)}
+    </div>
+    {onHide && <button type="button" className="workspace-icon-button mx-1" onClick={onHide}
+      aria-label={t('workspace.navigation.hideEditor')} title={t('workspace.navigation.hideEditor')}><PanelRightClose aria-hidden="true"/></button>}
     </div>
     <div className="relative flex min-h-0 flex-1">
       <main className="flex min-w-0 flex-1 flex-col">

@@ -13,6 +13,7 @@ export interface SourceControlAPI {
   unstage(ref: RepositoryRef, expected: ExpectedRepositoryState, entries: EntrySelection[]): Promise<GitResult<GitOperation>>;
   commit(ref: RepositoryRef, expected: ExpectedRepositoryState, message: string): Promise<GitResult<GitOperation>>;
   push(ref: RepositoryRef, expected: ExpectedRepositoryState, target: PushTarget): Promise<GitResult<GitOperation>>;
+  pull(ref: RepositoryRef, expected: ExpectedRepositoryState, upstream: string): Promise<GitResult<GitOperation>>;
   operation(id: string): Promise<GitResult<GitOperation>>;
   cancel(id: string): Promise<GitResult<GitOperation>>;
   subscribeOperations(listener: (event: OperationEvent) => void): () => void;
@@ -40,6 +41,7 @@ export const sourceControlApi: SourceControlAPI = {
   unstage: (ref, expected, entries) => result(() => App.StartSourceControlUnstage(new sourcecontrol.FilesRequest({ repository: repositoryDTO(ref), expected, entries })), 'operation'),
   commit: (ref, expected, message) => result(() => App.StartSourceControlCommit(new sourcecontrol.CommitRequest({ repository: repositoryDTO(ref), expected, message })), 'operation'),
   push: (ref, expected, target) => result(() => App.StartSourceControlPush(new sourcecontrol.PushRequest({ repository: repositoryDTO(ref), expected, ...target })), 'operation'),
+  pull: (ref, expected, upstream) => result(() => App.StartSourceControlPull(new sourcecontrol.PullRequest({ repository: repositoryDTO(ref), expected, upstream })), 'operation'),
   operation: id => result(() => App.GetSourceControlOperation(id), 'operation'),
   cancel: id => result(() => App.CancelSourceControlOperation(id), 'operation'),
   subscribeOperations: listener => EventsOn('sourcecontrol:operation', (event: OperationEvent) => listener(immutableCopy(event))),

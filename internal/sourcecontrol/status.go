@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"lara4ever/internal/workspacefiles"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -51,7 +51,7 @@ func parseStatus(data []byte) (*Snapshot, error) {
 		return nil, errors.New("truncated porcelain status")
 	}
 	records := bytes.Split(data[:len(data)-1], []byte{0})
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for i := 0; i < len(records); i++ {
 		record := string(records[i])
 		if len(record) < 2 || record[1] != ' ' {
@@ -171,10 +171,9 @@ func parseStatus(data []byte) (*Snapshot, error) {
 		default:
 			return nil, errors.New("unknown porcelain record")
 		}
-		if path == "" || seen[path] || strings.HasPrefix(path, "/") || strings.Contains(path, "\x00") {
+		if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, "\x00") {
 			return nil, errors.New("invalid status path")
 		}
-		seen[path] = true
 		// Unsafe and undecodable names remain addressable only by their private hash.
 		// No replacement-rune string is ever returned as a usable filesystem path.
 		entry.ID = digest(path, original)
@@ -209,36 +208,68 @@ func parseStatus(data []byte) (*Snapshot, error) {
 			entry.CanUnstage = false
 			entry.DisabledReason = "Submodule changes are unsupported"
 		}
+		if pos, found := seen[path]; found {
+			// A staged deletion followed by a new file at the same path
+			// produces two porcelain records. Keep one ID and both layers.
+			deleted, created := snap.Entries[pos], entry
+			if deleted.Kind == "untracked" {
+				deleted, created = created, deleted
+			}
+			if deleted.Kind != "tracked" || created.Kind != "untracked" || deleted.OriginalPath != "" ||
+				deleted.IndexCode != "D" || deleted.WorktreeCode != "." || deleted.IndexMode != "000000" ||
+				deleted.WorktreeMode != "000000" || strings.Trim(deleted.IndexOID, "0") != "" {
+				return nil, errors.New("invalid duplicate status path")
+			}
+			deleted.WorktreeCode = "?"
+			deleted.CanStage = true
+			snap.Entries[pos] = deleted
+			continue
+		}
+		seen[path] = len(snap.Entries)
 		snap.Entries = append(snap.Entries, entry)
 	}
 	return snap, nil
 }
 
 func (s *Service) status(ctx context.Context, a *authority) Result {
-	r, problem := s.command(ctx, a, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all")
+	return s.statusWithIndex(ctx, a, nil)
+}
+
+func (s *Service) statusWithIndex(ctx context.Context, a *authority, indexed map[string]bool) Result {
+	// Remote configuration and the checkout are independent read-only queries.
+	// Bound concurrency to these two paths, retaining the same authority and
+	// waiting for both before the caller can close it or dispatch a mutation.
+	var remotes []Remote
+	var remoteProblem Result
+	var metadata sync.WaitGroup
+	metadata.Go(func() { remotes, remoteProblem = s.remotes(ctx, a) })
+	snap, problem := s.checkoutStatus(ctx, a, indexed)
+	metadata.Wait()
 	if problem.Code != "" {
 		return problem
 	}
-	snap, err := parseStatus(r.Stdout)
-	if err != nil {
-		return issue("unsupported_format", err)
-	}
-	index, problem := s.command(ctx, a, "ls-files", "--stage", "-z")
-	if problem.Code != "" {
-		return problem
-	}
-	if err := validateIndex(index.Stdout); err != nil {
-		return issue("unsupported_format", err)
-	}
-	snap.Repository = a.ref
-	snap.Root = a.info
-	snap.IndexRevision = digest(string(index.Stdout))
-	snap.GitOperation = gitOperation(a)
-	remotes, problem := s.remotes(ctx, a)
-	if problem.Code != "" {
-		return problem
+	if remoteProblem.Code != "" {
+		return remoteProblem
 	}
 	snap.Remotes = remotes
+	return s.finishStatus(a, snap)
+}
+
+// For commit, push and pull, review the remote configuration last. It must not
+// become stale while a potentially long checkout scan is still in progress.
+func (s *Service) statusBeforeDispatch(ctx context.Context, a *authority) Result {
+	snap, problem := s.checkoutStatus(ctx, a, nil)
+	if problem.Code != "" {
+		return problem
+	}
+	snap.Remotes, problem = s.remotes(ctx, a)
+	if problem.Code != "" {
+		return problem
+	}
+	return s.finishStatus(a, snap)
+}
+
+func (s *Service) finishStatus(a *authority, snap *Snapshot) Result {
 	sort.Slice(snap.Entries, func(i, j int) bool { return snap.Entries[i].ID < snap.Entries[j].ID })
 	normalized, err := json.Marshal(snap)
 	if err != nil {
@@ -253,6 +284,31 @@ func (s *Service) status(ctx context.Context, a *authority) Result {
 	s.snapshotBusy(a, snap)
 	return Result{Code: "ok", Snapshot: snap}
 }
+
+func (s *Service) checkoutStatus(ctx context.Context, a *authority, indexed map[string]bool) (*Snapshot, Result) {
+	r, problem := s.command(ctx, a, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all")
+	if problem.Code != "" {
+		return nil, problem
+	}
+	snap, err := parseStatus(r.Stdout)
+	if err != nil {
+		return nil, issue("unsupported_format", err)
+	}
+	index, problem := s.command(ctx, a, "ls-files", "--stage", "-z")
+	if problem.Code != "" {
+		return nil, problem
+	}
+	records := string(index.Stdout)
+	if err := validateIndex(records, indexed); err != nil {
+		return nil, issue("unsupported_format", err)
+	}
+	snap.Repository = a.ref
+	snap.Root = a.info
+	snap.IndexRevision = digest(records)
+	snap.GitOperation = gitOperation(a)
+	return snap, Result{}
+}
+
 func gitOperation(a *authority) string {
 	for _, candidate := range []struct{ path, name string }{{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"}, {"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"}, {"BISECT_LOG", "bisect"}, {"sequencer", "sequencer"}} {
 		if _, err := a.git.Stat(candidate.path); err == nil {
@@ -262,73 +318,101 @@ func gitOperation(a *authority) string {
 	return ""
 }
 func (s *Service) remotes(ctx context.Context, a *authority) ([]Remote, Result) {
-	remotes := []Remote{}
-	r, problem := s.command(ctx, a, "remote")
+	// Read all remote subsections together. Keep the original NUL-separated
+	// records in order for the reviewed remote ID, including duplicate keys.
+	r, problem := s.command(ctx, a, "config", "--null", "--get-regexp", "^(remote\\..*\\.|url\\..*\\.insteadof$)")
 	if problem.Code != "" {
+		// git config --get-regexp exits 1 when no keys match.
+		if problem.Code == "git_error" && r.HasExitCode && r.ExitCode == 1 && !r.Cancelled && !r.TimedOut && len(r.Stdout) == 0 && r.Stderr == "" {
+			return []Remote{}, Result{}
+		}
 		return nil, problem
 	}
-	for _, name := range strings.Split(strings.TrimSpace(string(r.Stdout)), "\n") {
-		name = strings.TrimSuffix(name, "\r")
-		if name == "" {
+	type remoteConfig struct {
+		raw       strings.Builder
+		hasMirror bool
+	}
+	configs := map[string]*remoteConfig{}
+	var rewrites strings.Builder
+	for data := string(r.Stdout); data != ""; {
+		record, rest, ok := strings.Cut(data, "\x00")
+		key, _, _ := strings.Cut(record, "\n")
+		if ok && strings.HasPrefix(key, "url.") && strings.HasSuffix(key, ".insteadof") {
+			// A fixed pushurl can hide a fetch destination change. Include
+			// rewrite rules privately and in order, never in the display URL.
+			rewrites.WriteString(record)
+			rewrites.WriteByte(0)
+			data = rest
 			continue
 		}
-		urls, problem := s.command(ctx, a, "remote", "get-url", "--push", "--all", name)
-		if problem.Code != "" {
-			return nil, problem
+		end := strings.LastIndexByte(key, '.')
+		if !ok || !strings.HasPrefix(key, "remote.") || end <= len("remote.") {
+			return nil, issue("unsupported_format", errors.New("Malformed Git remote configuration"))
 		}
-		config, problem := s.command(ctx, a, "config", "--null", "--get-regexp", "^remote\\."+regexpQuote(name)+"\\.")
-		if problem.Code != "" {
-			return nil, problem
+		name := key[len("remote."):end]
+		if configs[name] == nil {
+			configs[name] = &remoteConfig{}
 		}
-		// Use Git's effective boolean value, including nonzero integers, bare
-		// keys, explicit empty values, and config precedence. Invalid values
-		// fail the command and cannot advertise a push-capable remote.
-		mirror, problem := s.command(ctx, a, "config", "--type=bool", "--default=false", "--get", "remote."+name+".mirror")
+		cfg := configs[name]
+		cfg.raw.WriteString(record)
+		cfg.raw.WriteByte(0)
+		if key[end+1:] == "mirror" {
+			cfg.hasMirror = true
+		}
+		data = rest
+	}
+	rewriteID := digest(rewrites.String())
+	remotes := make([]Remote, 0, len(configs))
+	for name, cfg := range configs {
+		// Let Git expand pushInsteadOf, insteadOf and pushurl itself.
+		urls, problem := s.command(ctx, a, "remote", "get-url", "--push", "--all", "--", name)
 		if problem.Code != "" {
 			return nil, problem
 		}
 		dests := strings.Split(strings.TrimSuffix(string(urls.Stdout), "\n"), "\n")
-		remote := Remote{Name: name, ID: digest(name, string(urls.Stdout), string(config.Stdout)), DisplayURL: redact(strings.Join(dests, ", ")), CanPush: len(dests) == 1 && dests[0] != ""}
+		for i := range dests {
+			dests[i] = redact(dests[i])
+		}
+		remote := Remote{Name: name, ID: digest(name, string(urls.Stdout), cfg.raw.String(), rewriteID), DisplayURL: strings.Join(dests, ", "), CanPush: len(dests) == 1 && dests[0] != ""}
 		if !remote.CanPush {
 			remote.DisabledReason = "Multiple or missing push destinations"
 		}
-		switch strings.TrimSpace(string(mirror.Stdout)) {
-		case "true":
-			remote.CanPush = false
-			remote.DisabledReason = "Mirror remotes are unsupported"
-		case "false":
-		default:
-			return nil, issue("unsupported_format", errors.New("Git returned an invalid mirror boolean"))
+		if cfg.hasMirror {
+			// Git owns boolean parsing and precedence for nonzero integers,
+			// bare keys, explicit empty values and invalid values.
+			mirror, problem := s.command(ctx, a, "config", "--type=bool", "--get", "remote."+name+".mirror")
+			if problem.Code != "" {
+				return nil, problem
+			}
+			switch strings.TrimSpace(string(mirror.Stdout)) {
+			case "true":
+				remote.CanPush = false
+				remote.DisabledReason = "Mirror remotes are unsupported"
+			case "false":
+			default:
+				return nil, issue("unsupported_format", errors.New("Git returned an invalid mirror boolean"))
+			}
 		}
 		remotes = append(remotes, remote)
 	}
 	sort.Slice(remotes, func(i, j int) bool { return remotes[i].Name < remotes[j].Name })
 	return remotes, Result{}
 }
-func validateIndex(data []byte) error {
-	if len(data) == 0 {
-		return nil
-	}
-	if data[len(data)-1] != 0 {
-		return errors.New("truncated index response")
-	}
-	for _, record := range bytes.Split(data[:len(data)-1], []byte{0}) {
-		metadata, path, ok := strings.Cut(string(record), "\t")
+func validateIndex(data string, indexed map[string]bool) error {
+	for data != "" {
+		record, rest, terminated := strings.Cut(data, "\x00")
+		if !terminated {
+			return errors.New("truncated index response")
+		}
+		metadata, path, ok := strings.Cut(record, "\t")
 		fields := strings.Split(metadata, " ")
 		if !ok || path == "" || len(fields) != 3 || !validMode(fields[0]) || !validOID(fields[1]) || len(fields[2]) != 1 || fields[2][0] < '0' || fields[2][0] > '3' {
 			return errors.New("malformed index response")
 		}
+		if indexed != nil && fields[2] == "0" {
+			indexed[path] = true
+		}
+		data = rest
 	}
 	return nil
-}
-
-func regexpQuote(s string) string {
-	var b strings.Builder
-	for _, c := range s {
-		if strings.ContainsRune(`\.^$|?*+()[]{}`, c) {
-			b.WriteByte('\\')
-		}
-		fmt.Fprint(&b, string(c))
-	}
-	return b.String()
 }

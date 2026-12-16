@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { WorkspaceContextRef } from '../workspace/types';
 import { problemCode, sourceControlApi, type SourceControlAPI } from './api';
 import { isTerminal, SourceControlOperations, type OperationOrigin } from './sourceControlOperations';
-import { immutableCopy } from './types';
+import { immutableCopy, pullBlockReason, selectable } from './types';
 import type { ExpectedRepositoryState, GitEntry, GitLayer, GitOperation, GitResult, GitStatusSnapshot, PushTarget, RepositoryRef, SourceControlController, SourceControlState, StagePermit } from './types';
 
 export type SourceControlOptions = {
@@ -11,7 +11,8 @@ export type SourceControlOptions = {
 };
 type Checkout = {
   snapshot: GitStatusSnapshot; query: string; message: string; messageVersion: number; selectedIndexIds: string[]; selectedWorktreeIds: string[];
-  error: SourceControlState['error']; generation: number; snapshotGeneration: number; actionPending: boolean;
+  byId: Map<string, GitEntry>;
+  error: SourceControlState['error']; generation: number; snapshotGeneration: number; actionPending?: GitOperation['kind'];
 };
 const emptyState: SourceControlState = { snapshot: null, loading: false, error: null, query: '', message: '', selectedIndexIds: [], selectedWorktreeIds: [], operations: [] };
 const expected = (s: GitStatusSnapshot): ExpectedRepositoryState => ({ snapshotRevision: s.snapshotRevision, indexRevision: s.indexRevision, headOID: s.headOID, branch: s.branch });
@@ -46,7 +47,10 @@ class SourceControlStore {
   getState = () => this.state;
   private publish(override: Partial<SourceControlState> = {}) {
     const checkout = this.current ? this.cache.get(this.current) : undefined;
-    this.state = immutableCopy({ ...emptyState, ...(checkout ? { snapshot: checkout.snapshot, query: checkout.query, message: checkout.message, selectedIndexIds: checkout.selectedIndexIds, selectedWorktreeIds: checkout.selectedWorktreeIds, error: checkout.error } : { error: this.state.error }), loading: this.state.loading, operations: this.operations.values().filter(op => op.repository.repositoryKey === this.current), ...override });
+    this.state = immutableCopy({ ...emptyState, ...(checkout ? {
+      snapshot: checkout.snapshot, query: checkout.query, message: checkout.message, pending: checkout.actionPending,
+      selectedIndexIds: checkout.selectedIndexIds, selectedWorktreeIds: checkout.selectedWorktreeIds, error: checkout.error,
+    } : { error: this.state.error }), loading: this.state.loading, operations: this.operations.values().filter(op => op.repository.repositoryKey === this.current), ...override });
     this.listeners.forEach(listener => listener());
   }
   connect() { this.connected = true; this.operations.connect(); }
@@ -69,12 +73,22 @@ class SourceControlStore {
   private apply(snapshot: GitStatusSnapshot): Checkout {
     const key = snapshot.repository.repositoryKey; let checkout = this.cache.get(key);
     if (!checkout) {
-      checkout = { snapshot, message: '', messageVersion: 0, query: '', selectedIndexIds: [], selectedWorktreeIds: [], error: null, generation: 0, snapshotGeneration: 0, actionPending: false };
+      checkout = { snapshot: immutableCopy(snapshot), byId: new Map(), message: '', messageVersion: 0, query: '', selectedIndexIds: [], selectedWorktreeIds: [], error: null, generation: 0, snapshotGeneration: 0 };
       this.cache.set(key, checkout);
+    } else {
+      const previous = checkout.snapshot.entries;
+      // A regular poll replaces status metadata without invalidating the sorted
+      // tree. GitEntry is flat, and eligibility can change independently of HEAD.
+      const unchanged = previous.length === snapshot.entries.length && snapshot.entries.every((entry, i) => {
+        const fields = Object.keys(entry) as (keyof GitEntry)[];
+        return fields.length === Object.keys(previous[i]).length && fields.every(field => entry[field] === previous[i][field]);
+      });
+      checkout.snapshot = immutableCopy(unchanged ? { ...snapshot, entries: previous } : snapshot);
+      if (unchanged) return checkout;
     }
-    checkout.snapshot = immutableCopy(snapshot);
-    checkout.selectedIndexIds = checkout.selectedIndexIds.filter(id => snapshot.entries.some(e => e.id === id && e.indexCode !== '.' && e.indexCode !== '?' && e.indexCode !== ''));
-    checkout.selectedWorktreeIds = checkout.selectedWorktreeIds.filter(id => snapshot.entries.some(e => e.id === id && (e.kind === 'untracked' || (e.worktreeCode !== '.' && e.worktreeCode !== ''))));
+    const byId = checkout.byId = new Map(checkout.snapshot.entries.map(entry => [entry.id, entry]));
+    checkout.selectedIndexIds = checkout.selectedIndexIds.filter(id => selectable(byId.get(id), 'index'));
+    checkout.selectedWorktreeIds = checkout.selectedWorktreeIds.filter(id => selectable(byId.get(id), 'worktree'));
     return checkout;
   }
   refresh = async (): Promise<void> => {
@@ -101,6 +115,14 @@ class SourceControlStore {
     }
     const checkout = this.cache.get(this.current)!;
     if (checkout.actionPending) return;
+    // The operation already computes the final status. A timer firing during
+    // a large batch only needs to recover its result if the event was missed.
+    const batch = this.operations.values().find(op => !isTerminal(op) && (op.kind === 'stage' || op.kind === 'unstage')
+      && sameRepository(op.repository, checkout.snapshot.repository));
+    if (batch) {
+      await this.operations.recover(batch.id, { repository: checkout.snapshot.repository, generation: checkout.generation });
+      return;
+    }
     await this.read(checkout.snapshot.repository, checkout.generation);
     this.recover(checkout);
   };
@@ -141,18 +163,22 @@ class SourceControlStore {
   private update(change: (checkout: Checkout) => void) { const checkout = this.current ? this.cache.get(this.current) : undefined; if (checkout) { change(checkout); this.publish(); } }
   setMessage = (message: string) => this.update(checkout => { if (checkout.message !== message) checkout.messageVersion++; checkout.message = message; });
   setQuery = (query: string) => this.update(checkout => { checkout.query = query; });
-  select = (layer: GitLayer, id: string, selected: boolean) => this.update(checkout => {
+  select = (layer: GitLayer, ids: string | string[], selected: boolean) => this.update(checkout => {
     const field = layer === 'index' ? 'selectedIndexIds' : 'selectedWorktreeIds';
-    if (!checkout.snapshot.entries.some(entry => entry.id === id)) return;
-    checkout[field] = selected ? [...new Set([...checkout[field], id])] : checkout[field].filter(value => value !== id);
+    const next = new Set(checkout[field]);
+    for (const id of typeof ids === 'string' ? [ids] : ids) {
+      if (!selected) next.delete(id);
+      else if (selectable(checkout.byId.get(id), layer)) next.add(id);
+    }
+    checkout[field] = immutableCopy([...next]);
   });
-  private capture(): { checkout: Checkout; snapshot: GitStatusSnapshot; origin: OperationOrigin } | null {
+  private capture(kind: GitOperation['kind']): { checkout: Checkout; snapshot: GitStatusSnapshot; origin: OperationOrigin } | null {
     const checkout = this.current ? this.cache.get(this.current) : undefined;
     if (!checkout || checkout.actionPending) return null;
-    checkout.actionPending = true; checkout.generation++; checkout.error = null;
+    checkout.actionPending = kind; checkout.generation++; checkout.error = null;
     this.mutationGeneration++;
     this.contextGeneration++;
-    const snapshot = checkout.snapshot; const origin = { repository: snapshot.repository, generation: checkout.generation };
+    const snapshot = checkout.snapshot; const origin = { repository: snapshot.repository, generation: checkout.generation, snapshotGeneration: checkout.snapshotGeneration };
     this.publish(); return { checkout, snapshot, origin };
   }
   private report(checkout: Checkout, origin: OperationOrigin, error: SourceControlState['error']) {
@@ -164,39 +190,57 @@ class SourceControlStore {
     origin.generation = ++checkout.generation; this.mutationGeneration++;
     try { const response = await this.operations.start(origin, request); if (response.code !== 'ok') this.report(checkout, origin, response); }
     catch (error) { this.report(checkout, origin, failure(error)); }
-    finally { checkout.actionPending = false; }
+    finally { this.release(checkout); }
+  }
+  private release(checkout: Checkout) {
+    if (!checkout.actionPending) return;
+    checkout.actionPending = undefined;
+    if (this.current === checkout.snapshot.repository.repositoryKey) this.publish();
   }
   stage = async (ids: string[]) => {
-    const captured = this.capture(); if (!captured) return;
+    const captured = this.capture('stage'); if (!captured) return;
     const { checkout, snapshot, origin } = captured; const beforeStage = this.beforeStage;
     try {
-      const entries = [...new Set(ids)].map(id => snapshot.entries.find(entry => entry.id === id));
-      if (!entries.length || entries.some(entry => !entry?.canStage)) { this.report(checkout, origin, { code: 'stale_snapshot', message: 'Selected files cannot be staged.' }); return; }
-      const permit = beforeStage ? await beforeStage(snapshot, entries as GitEntry[]) : { validate: () => true };
+      const selected = [...new Set(ids)];
+      const entries = selected.map(id => checkout.byId.get(id)).filter((entry): entry is GitEntry => selectable(entry, 'worktree'));
+      if (!entries.length || entries.length !== selected.length) { this.report(checkout, origin, { code: 'stale_snapshot', message: 'Selected files cannot be staged.' }); return; }
+      const permit = beforeStage ? await beforeStage(snapshot, entries) : { validate: () => true };
       if (!permit) return;
-      const response = await this.read(origin.repository, origin.generation, true);
-      if (response.code !== 'ok') { this.report(checkout, origin, response); return; }
-      if (checkout.generation !== origin.generation || !entries.every(selected => response.value.entries.some(entry => entry.id === selected!.id && entry.canStage))) { this.report(checkout, origin, { code: 'stale_snapshot', message: 'Selected files changed.' }); return; }
+      let validated = snapshot;
+      if (!permit.useCapturedSnapshot) {
+        const response = await this.read(origin.repository, origin.generation, true);
+        if (response.code !== 'ok') { this.report(checkout, origin, response); return; }
+        validated = response.value;
+        const available = new Set(validated.entries.filter(e => selectable(e, 'worktree')).map(e => e.id));
+        if (selected.some(id => !available.has(id))) { this.report(checkout, origin, { code: 'stale_snapshot', message: 'Selected files changed.' }); return; }
+      }
+      if (checkout.generation !== origin.generation) return;
       // No await between the editor generation check and native dispatch.
       if (!permit.validate()) { this.report(checkout, origin, { code: 'stale_snapshot', message: 'Editor changed before staging.' }); return; }
-      await this.run(captured, () => this.api.stage(origin.repository, expected(response.value), (entries as GitEntry[]).map(entry => ({ entryId: entry.id, diskRevision: '' }))));
+      await this.run(captured, () => this.api.stage(origin.repository, expected(validated), selected.map(entryId => ({ entryId, diskRevision: '' }))));
     } catch (error) { this.report(checkout, origin, failure(error)); }
-    finally { checkout.actionPending = false; }
+    finally { this.release(checkout); }
   };
   unstage = async (ids: string[]) => {
-    const captured = this.capture(); if (!captured) return;
+    const captured = this.capture('unstage'); if (!captured) return;
     await this.run(captured, () => this.api.unstage(captured.origin.repository, expected(captured.snapshot), [...new Set(ids)].map(entryId => ({ entryId, diskRevision: '' }))));
   };
   commit = async () => {
-    const captured = this.capture(); if (!captured) return;
+    const captured = this.capture('commit'); if (!captured) return;
     captured.origin.message = captured.checkout.message;
     captured.origin.messageVersion = captured.checkout.messageVersion;
     await this.run(captured, () => this.api.commit(captured.origin.repository, expected(captured.snapshot), captured.origin.message!));
   };
   push = async (target: PushTarget) => {
-    const captured = this.capture(); if (!captured) return;
+    const captured = this.capture('push'); if (!captured) return;
     const selectedTarget = immutableCopy(target);
     await this.run(captured, () => this.api.push(captured.origin.repository, expected(captured.snapshot), selectedTarget));
+  };
+  pull = async () => {
+    const { snapshot, operations } = this.state;
+    if (!snapshot || pullBlockReason(snapshot) || operations.some(op => !isTerminal(op))) return;
+    const captured = this.capture('pull'); if (!captured) return;
+    await this.run(captured, () => this.api.pull(captured.origin.repository, expected(captured.snapshot), captured.snapshot.upstream));
   };
   cancelOperation = async (id: string) => {
     const operation = this.operations.values().find(item => item.id === id); if (!operation) return;
@@ -210,8 +254,20 @@ class SourceControlStore {
     if (operation.kind === 'commit' && operation.state === 'succeeded' && origin.message !== undefined && checkout.message === origin.message && checkout.messageVersion === origin.messageVersion) { checkout.message = ''; checkout.messageVersion++; }
     if (checkout.generation === origin.generation && this.canPublish(origin.repository) && (operation.state === 'failed' || operation.state === 'uncertain')) checkout.error = { code: problemCode(operation.resultCode), message: operation.message };
     // Even a newer rejected action does not make this operation's disk mutation disappear.
+    const after = operation.afterSnapshot;
+    const current = checkout.snapshot.repository;
+    const useResult = (operation.kind === 'stage' || operation.kind === 'unstage') && operation.state === 'succeeded'
+      && checkout.generation === origin.generation && checkout.snapshotGeneration === origin.snapshotGeneration && this.canPublish(origin.repository)
+      && sameRepository(operation.repository, current) && sameContext(operation.repository.context, current.context)
+      && sameRepository(origin.repository, current) && sameContext(origin.repository.context, current.context)
+      && after && !after.busy && !after.operationId && sameRepository(after.repository, current) && sameContext(after.repository.context, current.context);
     checkout.generation++;
     this.mutationGeneration++;
+    if (useResult && after) {
+      this.apply(after);
+      if (this.current === current.repositoryKey) this.publish();
+      return;
+    }
     if (this.current === origin.repository.repositoryKey) this.publish();
     // Refresh physical data through the currently selected, resolved alias when available.
     // The operation and any already captured mutation retain their original authority.
@@ -228,5 +284,5 @@ export function useSourceControl(options: SourceControlOptions): SourceControlCo
   useEffect(() => { store.setBeforeStage(options.beforeStage); }, [store, options.beforeStage]);
   const contextKey = JSON.stringify(options.context);
   useEffect(() => { store.configure(options); }, [store, contextKey, options.active, options.windowFocused]);
-  return { ...state, refresh: store.refresh, setMessage: store.setMessage, setQuery: store.setQuery, select: store.select, stage: store.stage, unstage: store.unstage, commit: store.commit, push: store.push, cancelOperation: store.cancelOperation };
+  return { ...state, refresh: store.refresh, setMessage: store.setMessage, setQuery: store.setQuery, select: store.select, stage: store.stage, unstage: store.unstage, commit: store.commit, push: store.push, pull: store.pull, cancelOperation: store.cancelOperation };
 }

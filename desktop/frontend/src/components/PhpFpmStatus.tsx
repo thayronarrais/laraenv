@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import { Play, Square, Settings } from "lucide-react";
 // @ts-ignore
@@ -10,12 +10,23 @@ import { useT } from "../lib/i18n";
 
 type Info = { version: string; port: number; status: string; binary: string };
 
-export default function PhpFpmStatus({ flash }: { flash: (m: string) => void }) {
+export default function PhpFpmStatus({ flash, onChange }: { flash: (m: string) => void; onChange: (running: string[]) => void }) {
   const t = useT();
   const [items, setItems] = useState<Info[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
 
-  const refresh = () => ListPhpFpmStatus().then((list: Info[]) => setItems(list ?? []));
+  // Internal pools don't emit service:status. Reuse this poll to refresh
+  // health on transitions, without running a full check every 2.5 seconds.
+  const previous = useRef<string>();
+  const refresh = useCallback(async () => {
+    const list: Info[] = (await ListPhpFpmStatus()) ?? [];
+    setItems(list);
+    const signature = list.map(v => v.version + ":" + v.status).join(",");
+    if (previous.current !== undefined && previous.current !== signature) {
+      onChange(list.filter(v => v.status === "running").map(v => "php-fpm:" + v.version));
+    }
+    previous.current = signature;
+  }, [onChange]);
 
   useEffect(() => {
     refresh();
@@ -28,7 +39,7 @@ export default function PhpFpmStatus({ flash }: { flash: (m: string) => void }) 
       clearInterval(id);
       off();
     };
-  }, []);
+  }, [refresh]);
 
   const toggle = async (v: Info) => {
     const name = "php-fpm:" + v.version;

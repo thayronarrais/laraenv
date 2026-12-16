@@ -9,7 +9,6 @@ import (
 	"time"
 
 	pkgagents "lara4ever/internal/agents"
-	"lara4ever/internal/projects"
 	"lara4ever/internal/workspacefiles"
 )
 
@@ -59,14 +58,8 @@ func TestWorkspaceDirectoryFacadeStaleCursor(t *testing.T) {
 }
 
 func TestWorkspaceContextOnlyKnownSources(t *testing.T) {
-	base := t.TempDir()
-	projectPath := filepath.Join(base, "project")
-	agentPath := filepath.Join(base, "worktree")
-	for _, path := range []string{projectPath, agentPath} {
-		if err := os.Mkdir(path, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	app, projectPath := projectScriptsApp(t, "")
+	agentPath := t.TempDir()
 	if err := os.WriteFile(filepath.Join(projectPath, "README.md"), []byte("main"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +67,7 @@ func TestWorkspaceContextOnlyKnownSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolve := newWorkspaceResolveSource(
-		func() ([]projects.Project, error) { return []projects.Project{{Name: "demo", Path: projectPath}}, nil },
+		app.projects.ProjectPath,
 		func(id string) (pkgagents.AgentSession, bool) {
 			if id == "live" {
 				return pkgagents.AgentSession{ID: "live", ProjectName: "demo", ProjectPath: agentPath}, true
@@ -82,7 +75,7 @@ func TestWorkspaceContextOnlyKnownSources(t *testing.T) {
 			return pkgagents.AgentSession{}, false
 		},
 	)
-	app := &App{workspaceFiles: workspacefiles.NewService(resolve)}
+	app.workspaceFiles = workspacefiles.NewService(resolve)
 	project := app.GetWorkspaceFileContext(workspacefiles.ContextRef{Kind: "project", ProjectName: "demo"})
 	agent := app.GetWorkspaceFileContext(workspacefiles.ContextRef{Kind: "agent", SessionID: "live"})
 	if project.Code != "ok" || agent.Code != "ok" || project.Context.RootKey == agent.Context.RootKey {
@@ -100,5 +93,21 @@ func TestWorkspaceContextOnlyKnownSources(t *testing.T) {
 	}
 	if got := app.GetWorkspaceFileContext(workspacefiles.ContextRef{Kind: "project", ProjectName: "demo", SessionID: "live"}); got.Code != "invalid_path" {
 		t.Fatalf("ambiguous source=%#v", got)
+	}
+
+	prefs := app.cfg.Get().Projects
+	prefs.Root = t.TempDir()
+	if err := os.Mkdir(filepath.Join(prefs.Root, "demo"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.cfg.SetProjects(prefs); err != nil {
+		t.Fatal(err)
+	}
+	ref := workspacefiles.ContextRef{Kind: "project", ProjectName: "demo"}
+	if got := app.GetWorkspaceFileContext(ref); got.Code != "ok" || got.Context.RootKey == project.Context.RootKey {
+		t.Fatalf("reconfigured project=%#v", got)
+	}
+	if got := app.ReadWorkspaceDocument(ref, project.Context.RootKey, "README.md"); got.Code != "unavailable" {
+		t.Fatalf("previous root remained usable=%#v", got)
 	}
 }

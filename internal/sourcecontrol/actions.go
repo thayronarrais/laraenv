@@ -28,7 +28,10 @@ func (s *Service) startFiles(ctx context.Context, req FilesRequest, kind string)
 
 func (s *Service) mutateFiles(ctx context.Context, a *authority, req FilesRequest, kind string, emit func(string, string)) (CommandResult, Result) {
 	fail := func(code string, err error) (CommandResult, Result) { return CommandResult{}, issue(code, err) }
-	status := s.status(ctx, a)
+	// Retain index membership from the validated snapshot. Removed rename
+	// sources and unborn branches must not send absent paths to Git.
+	indexed := make(map[string]bool)
+	status := s.statusWithIndex(ctx, a, indexed)
 	if status.Code != "ok" {
 		return CommandResult{}, status
 	}
@@ -42,25 +45,6 @@ func (s *Service) mutateFiles(ctx context.Context, a *authority, req FilesReques
 	entries := map[string]Entry{}
 	for _, entry := range snap.Entries {
 		entries[entry.ID] = entry
-	}
-	// Index membership identifies already-removed rename sources. An absent source
-	// is validated but cannot be given to git add, which rejects unmatched paths.
-	index, problem := s.command(ctx, a, "ls-files", "--stage", "-z")
-	if problem.Code != "" {
-		return index, problem
-	}
-	if err := validateIndex(index.Stdout); err != nil {
-		return fail("unsupported_format", err)
-	}
-	if digest(string(index.Stdout)) != snap.IndexRevision {
-		return fail("stale_snapshot", errors.New("Index changed"))
-	}
-	indexed := map[string]bool{}
-	for _, record := range strings.Split(string(index.Stdout), "\x00") {
-		meta, path, ok := strings.Cut(record, "\t")
-		if ok && strings.HasSuffix(meta, " 0") {
-			indexed[path] = true
-		}
 	}
 	var paths []*diskPath
 	defer func() {
@@ -104,8 +88,14 @@ func (s *Service) mutateFiles(ctx context.Context, a *authority, req FilesReques
 					return fail("stale_snapshot", errors.New("Reviewed disk contents changed"))
 				}
 			}
-			if kind == "stage" && name == e.OriginalPath && disk.missing && !indexed[name] {
-				continue
+			if name == e.OriginalPath {
+				// Only a rename in the selected layer consumes its original.
+				// Copy sources and files recreated at old names are independent.
+				stageRename := kind == "stage" && e.WorktreeCode == "R" && indexed[name]
+				unstageRename := kind == "unstage" && e.IndexCode == "R"
+				if !stageRename && !unstageRename {
+					continue
+				}
 			}
 			if kind == "unstage" && snap.Unborn && !indexed[name] {
 				continue
@@ -151,7 +141,7 @@ func (s *Service) mutateFiles(ctx context.Context, a *authority, req FilesReques
 		problem.Snapshot = snap
 		return result, problem
 	}
-	problem = commandIssue(result)
+	problem := commandIssue(result)
 	// This private worker result carries the pre-dispatch snapshot so recovery
 	// can report a partial mutation even when cancellation or Git failure occurs.
 	problem.Snapshot = snap
@@ -253,7 +243,7 @@ func (s *Service) StartPush(ctx context.Context, req PushRequest) Result {
 // Re-read immediately before dispatch, since validation itself invokes Git.
 // Native Git owns locking/hooks/signing; no private index or retry is used.
 func (s *Service) dispatchReviewed(ctx context.Context, a *authority, snap *Snapshot, args []string, input []byte, emit func(string, string)) (CommandResult, Result) {
-	after := s.status(ctx, a)
+	after := s.statusBeforeDispatch(ctx, a)
 	if after.Code != "ok" {
 		return CommandResult{}, after
 	}

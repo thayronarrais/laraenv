@@ -6,25 +6,22 @@ import (
 
 	pkgagents "lara4ever/internal/agents"
 	"lara4ever/internal/editor"
-	"lara4ever/internal/projects"
 	"lara4ever/internal/workspacefiles"
 )
 
-func newWorkspaceResolveSource(list func() ([]projects.Project, error), get func(string) (pkgagents.AgentSession, bool)) workspacefiles.ResolveSource {
+func newWorkspaceResolveSource(projectPath func(string) (string, error), get func(string) (pkgagents.AgentSession, bool)) workspacefiles.ResolveSource {
 	return func(ref workspacefiles.ContextRef) (string, string, error) {
 		switch ref.Kind {
 		case "project":
 			if ref.ProjectName == "" || ref.SessionID != "" {
 				return "", "", errors.New("invalid project reference")
 			}
-			items, err := list()
+			path, err := projectPath(ref.ProjectName)
 			if err != nil {
 				return "", "", err
 			}
-			for _, item := range items {
-				if item.Name == ref.ProjectName && item.Path != "" {
-					return item.Path, item.Name, nil
-				}
+			if path != "" {
+				return path, ref.ProjectName, nil
 			}
 		case "agent":
 			if ref.SessionID == "" || ref.ProjectName != "" {
@@ -43,7 +40,7 @@ func (a *App) resolveWorkspaceSource(ref workspacefiles.ContextRef) (string, str
 	if a.projects == nil || a.agents == nil {
 		return "", "", errors.New("workspace source unavailable")
 	}
-	return newWorkspaceResolveSource(a.projects.List, a.agents.GetSession)(ref)
+	return newWorkspaceResolveSource(a.projects.ProjectPath, a.agents.GetSession)(ref)
 }
 
 func (a *App) fileService() *workspacefiles.Service {

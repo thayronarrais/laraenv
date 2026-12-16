@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const native = vi.hoisted(() => ({ resolve: vi.fn(), status: vi.fn(), diff: vi.fn(), stage: vi.fn(), unstage: vi.fn(), commit: vi.fn(), push: vi.fn(), operation: vi.fn(), cancel: vi.fn(), events: vi.fn() }));
-vi.mock('../../../../wailsjs/go/main/App', () => ({ InspectSourceControl: native.resolve, GetSourceControlStatus: native.status, ReadSourceControlDiff: native.diff, StartSourceControlStage: native.stage, StartSourceControlUnstage: native.unstage, StartSourceControlCommit: native.commit, StartSourceControlPush: native.push, GetSourceControlOperation: native.operation, CancelSourceControlOperation: native.cancel }));
+const native = vi.hoisted(() => ({ resolve: vi.fn(), status: vi.fn(), diff: vi.fn(), stage: vi.fn(), unstage: vi.fn(), commit: vi.fn(), push: vi.fn(), pull: vi.fn(), operation: vi.fn(), cancel: vi.fn(), events: vi.fn() }));
+vi.mock('../../../../wailsjs/go/main/App', () => ({ InspectSourceControl: native.resolve, GetSourceControlStatus: native.status, ReadSourceControlDiff: native.diff, StartSourceControlStage: native.stage, StartSourceControlUnstage: native.unstage, StartSourceControlCommit: native.commit, StartSourceControlPush: native.push, StartSourceControlPull: native.pull, GetSourceControlOperation: native.operation, CancelSourceControlOperation: native.cancel }));
 vi.mock('../../../../wailsjs/runtime/runtime', () => ({ EventsOn: native.events }));
 import { sourceControlApi } from '../api';
 const context = { kind: 'project' as const, projectName: 'app' };
@@ -42,6 +42,17 @@ it('maps every request facade and operation dates without leaking Result wrapper
   native.diff.mockResolvedValue({ code: 'ok', message: '', diff: { id: 'diff', repository: dtoRepository, entryId: 'entry', relativePath: 'a', originalPath: '', layer: 'worktree', kind: 'binary', original: side, modified: side, canOpenWorktree: true, message: 'binary' } });
   expect(await sourceControlApi.diff(repository, expected, 'entry', 'worktree')).toMatchObject({ code: 'ok', value: { kind: 'binary' } });
   expect(native.diff).toHaveBeenCalledWith({ repository: dtoRepository, expected, entryId: 'entry', layer: 'worktree' });
+});
+it('sends the exact tracked upstream and repository expectation for pull and preserves native failures', async () => {
+  const upstream = 'origin/releases/stable';
+  const operation = { ...rawOperation(), kind: 'pull' };
+  const stale = { code: 'stale_snapshot', message: 'Upstream changed' };
+  native.pull.mockResolvedValueOnce({ code: 'ok', operation }).mockResolvedValueOnce(stale);
+  const result = await sourceControlApi.pull(repository, expected, upstream);
+  expect(native.pull).toHaveBeenCalledWith({ repository: dtoRepository, expected, upstream });
+  expect(result).toMatchObject({ code: 'ok', value: { kind: 'pull', state: 'succeeded', afterSnapshot: { headOID: 'head' } } });
+  expect(await sourceControlApi.pull(repository, expected, upstream)).toEqual(stale);
+  expect(native.push).not.toHaveBeenCalled();
 });
 it('subscribes to the native operation channel and releases exactly that listener', () => {
   const off = vi.fn(); native.events.mockReturnValue(off); const listener = vi.fn();

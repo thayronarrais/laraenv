@@ -81,6 +81,12 @@ func (a *App) StartSourceControlPush(req sourcecontrol.PushRequest) sourcecontro
 	}
 	return a.sourceControl.StartPush(a.sourceControlContext(), req)
 }
+func (a *App) StartSourceControlPull(req sourcecontrol.PullRequest) sourcecontrol.Result {
+	if a.detached || a.commandBar || a.sourceControl == nil {
+		return sourcecontrol.Result{Code: "unavailable", Message: "Source control mutations require the main window"}
+	}
+	return a.sourceControl.StartPull(a.sourceControlContext(), req)
+}
 func (a *App) reserveSourceControlShutdown() (func(), error) {
 	if a.sourceControl == nil {
 		return func() {}, nil

@@ -1,6 +1,6 @@
 # Terminal workspace
 
-The terminal workspace combines running shells and agent sessions with a navigator and document editor. The navigator has **Agents**, **Files** and **Git** tabs. Use its collapse control to hide it, the main navigation control to switch to an icon rail, and **Editor** to show or hide the document area. Hidden panels release their space; running terminals remain mounted.
+The terminal workspace combines running shells and agent sessions with **Agents**, **Files** and **Git** tabs. Open a file or select a Git comparison to reveal the editor. On smaller screens, switch between the shell and the document using **Terminal** and **Files** alongside the navigator. The right panel button hides the document area. Return to **Files** to reopen your documents. Switching views keeps terminal sessions and unsaved edits in memory.
 
 ## Copying terminal text
 
@@ -20,9 +20,15 @@ Save writes only within the selected workspace and checks the disk revision firs
 
 ## Git changes
 
-Git follows the selected checkout. **Staged changes** and **Working tree changes** each have a folder tree that can be expanded or collapsed. Filter paths, review a file's diff, and stage or unstage files or the visible selected group using the labelled controls.
+For a quick update, select a project in **Projects**, choose **Git**, check the branch and its upstream, then click **Pull**. You can also add **Git** as a project row shortcut under **Customize actions**. Opening the tab only reads the local repository. The arrows show ahead and behind counts from the last fetch.
 
-Write a commit message and select **Commit**. A commit includes every staged change in that checkout's index; the search filter and checkboxes do not limit its contents. If staging touches an open dirty document, choose whether to save first, stage its disk version, or cancel.
+**Pull** also appears at the top of **Terminal → Git**. It requires a clean checkout, a configured remote upstream and Git with support for `fetch --porcelain`. Save open files and commit or stash local changes first. LaraEnv fetches the tracked branch and rechecks the checkout before advancing it by fast-forward only. If the branches have diverged, resolve them in the terminal.
+
+Both **Projects → Git** and **Terminal → Git** group changes by folder under **Staged changes** and **Local changes**. Click a file name in Projects to select it or in Terminal to review its diff. Check a folder to select its eligible files and uncheck any exceptions. Shift-click a file checkbox to select a range in display order. Collapsed folders are skipped when selecting a range.
+
+Checkboxes only change the selection. The section button stages or unstages the full selection, including matches hidden by a later search. A notice counts any hidden selections. The **+** button on a folder acts on its checked search results, or all eligible results in that folder when none are checked.
+
+Review **Staged changes**, write a commit message and select **Commit**. A commit includes every staged change in that checkout, including changes hidden by the search filter. If staging touches an open dirty document, choose whether to save first, stage its disk version, or cancel.
 
 **Push** is separate from Commit. Select the remote and destination branch and optionally set it as upstream. Running operations expose progress and cancellation; errors remain visible. Successful operations share a compact summary with expandable history.
 

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Code2, ExternalLink, Folder, FolderPlus, Search, Tag, TerminalSquare, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Code2, ExternalLink, Folder, FolderPlus, GitBranch, Search, Tag, TerminalSquare, X } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import PortalMenu from './PortalMenu';
 import TypeBadge from './TypeBadge';
@@ -22,6 +22,7 @@ type ProjectsBrowserProps = {
   tagFilter: string; onTagFilterChange(tag: string): void;
   onOpenEditor(name: string): void; onOpenURL(url: string): void;
   onOpenTerminal(name: string): void; onOpenFolder(name: string): void;
+  onOpenGit(name: string): void;
   defaultPhp: string; defaultNode: string;
 };
 
@@ -30,7 +31,7 @@ const normalizeSearch = (value: string) => value.normalize('NFD').replace(/\p{M}
 const tagKey = (value: string) => value.trim().toLowerCase();
 const projectTags = (project: ProjectBrowserItem) => [...new Set((project.tags ?? []).map(tag => tag.trim()).filter(Boolean))];
 
-export default function ProjectsBrowser({ projects, selectedName, onSelect, keepHiddenSelection = false, tagFilter, onTagFilterChange, onOpenEditor, onOpenURL, onOpenTerminal, onOpenFolder, defaultPhp, defaultNode }: ProjectsBrowserProps) {
+export default function ProjectsBrowser({ projects, selectedName, onSelect, keepHiddenSelection = false, tagFilter, onTagFilterChange, onOpenEditor, onOpenURL, onOpenTerminal, onOpenFolder, onOpenGit, defaultPhp, defaultNode }: ProjectsBrowserProps) {
   const { t, formatNumber } = useI18n();
   const id = useId();
   const [search, setSearch] = useState('');
@@ -278,6 +279,7 @@ export default function ProjectsBrowser({ projects, selectedName, onSelect, keep
                     editor: { icon: Code2, label: t('projects.common.editorFallback'), title: t('projects.workspace.openEditor', { project: project.name }), run: () => onOpenEditor(project.name) },
                     browser: { icon: ExternalLink, label: t('projects.row.browser'), title: t('projects.workspace.openBrowser', { project: project.name }), run: () => onOpenURL(project.url) },
                     terminal: { icon: TerminalSquare, label: t('projects.workspace.actionTerminal'), title: t('projects.workspace.openTerminal', { project: project.name }), run: () => onOpenTerminal(project.name) },
+                    git: { icon: GitBranch, label: t('workspace.navigation.git'), title: t('git.openProject', { project: project.name }), run: () => onOpenGit(project.name) },
                     folder: { icon: Folder, label: t('projects.workspace.actionFolder'), title: t('projects.workspace.openFolder', { project: project.name }), run: () => onOpenFolder(project.name) },
                   }[action];
                   const Icon = options.icon;

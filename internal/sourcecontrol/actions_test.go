@@ -2,12 +2,97 @@ package sourcecontrol
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// Check the process count so timing noise on Windows doesn't hide a regression.
+func TestFolderStageAndUnstageGitCalls(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	s, source, dir := fixture(t)
+	defer s.Close()
+	gitFixture(t, dir, "remote", "add", "origin", t.TempDir())
+	const count = 120
+	for i := 0; i < count; i++ {
+		folder := filepath.Join(dir, "app", "src", fmt.Sprintf("group-%d", i/10))
+		if err := os.MkdirAll(folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, folder, fmt.Sprintf("file-%03d.txt", i), "contents\n")
+	}
+	var calls atomic.Int32
+	native := s.run
+	s.run = func(ctx context.Context, root string, args []string, in []byte, limit int64, emit func(string, string)) CommandResult {
+		calls.Add(1)
+		return native(ctx, root, args, in, limit, emit)
+	}
+	ctx := context.Background()
+	start := time.Now()
+	checkCalls := func(name string, limit int32) {
+		t.Helper()
+		n := calls.Swap(0)
+		t.Logf("%s: %d processes in %v", name, n, time.Since(start))
+		if n > limit {
+			t.Errorf("%s launched %d Git processes, want at most %d", name, n, limit)
+		}
+	}
+	snap := snapshot(t, s.Inspect(ctx, source))
+	checkCalls("inspect", 5)
+	for _, step := range []struct {
+		name string
+		run  func(context.Context, FilesRequest) Result
+	}{{"stage", s.StartStage}, {"unstage", s.StartUnstage}} {
+		start = time.Now()
+		snap = snapshot(t, s.Status(ctx, snap.Repository))
+		checkCalls("status", 5)
+		if len(snap.Entries) != count {
+			t.Fatalf("got %d entries", len(snap.Entries))
+		}
+		req := filesRequest(t, snap)
+		for _, e := range snap.Entries {
+			req.Entries = append(req.Entries, EntrySelection{EntryID: e.ID})
+		}
+		start = time.Now()
+		op := awaitOperation(t, s, step.run(ctx, req))
+		checkCalls(step.name, 14)
+		succeeded(t, op)
+		if len(op.AfterSnapshot.Entries) != count {
+			t.Fatalf("%s left %d entries", step.name, len(op.AfterSnapshot.Entries))
+		}
+		for _, e := range op.AfterSnapshot.Entries {
+			if (step.name == "stage" && !e.CanUnstage) || (step.name == "unstage" && !e.CanStage) {
+				t.Fatalf("unexpected %s result: %#v", step.name, e)
+			}
+		}
+	}
+}
+
+func TestStageRechecksIndexBeforeDispatch(t *testing.T) {
+	s, source, dir := fixture(t)
+	defer s.Close()
+	writeFixture(t, dir, "tracked.txt", "edited\n")
+	snap := snapshot(t, s.Inspect(context.Background(), source))
+	native := s.run
+	var reads atomic.Int32
+	s.run = func(ctx context.Context, root string, args []string, in []byte, limit int64, emit func(string, string)) CommandResult {
+		r := native(ctx, root, args, in, limit, emit)
+		for _, arg := range args {
+			if arg == "ls-files" && reads.Add(1) == 2 {
+				r.Stdout = append(r.Stdout, "100644 "+strings.Repeat("a", 40)+" 0\texternal.txt\x00"...)
+			}
+		}
+		return r
+	}
+	op := awaitOperation(t, s, s.StartStage(context.Background(), filesRequest(t, snap, "tracked.txt")))
+	if op.ResultCode != "stale_snapshot" || string(gitFixture(t, dir, "show", ":tracked.txt")) != "base\n" {
+		t.Fatalf("changed index accepted: %#v", op)
+	}
+}
 
 func filesRequest(t *testing.T, snap *Snapshot, paths ...string) FilesRequest {
 	t.Helper()
@@ -23,7 +108,12 @@ func awaitOperation(t *testing.T, s *Service, r Result) *Operation {
 	if r.Code != "ok" || r.Operation == nil {
 		t.Fatalf("start: %#v", r)
 	}
-	deadline := time.Now().Add(15 * time.Second)
+	timeout := 15 * time.Second
+	if r.Operation.Kind == "pull" {
+		// Fetch and fast-forward each include a full recheck of the checkout.
+		timeout = 45 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		got := s.GetOperation(r.Operation.ID)
 		if got.Code != "ok" {
@@ -81,6 +171,78 @@ func TestStageExactPathsRenameAndDeletion(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(dir, "renamed.txt")); err != nil || string(got) != "new disk\n" {
 		t.Fatalf("disk modified: %q %v", got, err)
+	}
+}
+
+func TestStageAndUnstageCopyLeaveSourceAlone(t *testing.T) {
+	s, source, dir := fixture(t)
+	defer s.Close()
+	gitFixture(t, dir, "config", "status.renames", "copies")
+	writeFixture(t, dir, "copy.txt", "base\n")
+	writeFixture(t, dir, "tracked.txt", "externally staged\n")
+	gitFixture(t, dir, "add", "copy.txt", "tracked.txt")
+	writeFixture(t, dir, "copy.txt", "base\n1\n")
+	writeFixture(t, dir, "tracked.txt", "unselected edit\n")
+	ctx := context.Background()
+	snap := snapshot(t, s.Inspect(ctx, source))
+	for _, step := range []struct {
+		name string
+		run  func(context.Context, FilesRequest) Result
+	}{{"stage", s.StartStage}, {"unstage", s.StartUnstage}} {
+		copyDetected := false
+		for _, e := range snap.Entries {
+			if e.RelativePath == "copy.txt" && e.OriginalPath == "tracked.txt" && e.IndexCode == "C" {
+				copyDetected = true
+			}
+		}
+		if !copyDetected {
+			t.Fatalf("expected a detected copy before %s: %#v", step.name, snap.Entries)
+		}
+		op := awaitOperation(t, s, step.run(ctx, filesRequest(t, snap, "copy.txt")))
+		succeeded(t, op)
+		snap = op.AfterSnapshot
+		if got := string(gitFixture(t, dir, "show", ":tracked.txt")); got != "externally staged\n" {
+			t.Fatalf("%s changed the copy source: %q", step.name, got)
+		}
+	}
+}
+
+func TestUnstageDeletionPreservesRecreatedWorktreeFile(t *testing.T) {
+	s, source, dir := fixture(t)
+	defer s.Close()
+	gitFixture(t, dir, "rm", "--cached", "tracked.txt")
+	writeFixture(t, dir, "tracked.txt", "unselected replacement\n")
+	ctx := context.Background()
+	snap := snapshot(t, s.Inspect(ctx, source))
+	op := awaitOperation(t, s, s.StartUnstage(ctx, filesRequest(t, snap, "tracked.txt")))
+	succeeded(t, op)
+	if got := string(gitFixture(t, dir, "show", ":tracked.txt")); got != "base\n" {
+		t.Fatalf("index did not recover original: %q", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "tracked.txt")); err != nil || string(got) != "unselected replacement\n" {
+		t.Fatalf("unstage changed the replacement: %q %v", got, err)
+	}
+}
+
+func TestStageRecreatedRenameSourceRequiresExplicitSelection(t *testing.T) {
+	s, source, dir := fixture(t)
+	defer s.Close()
+	gitFixture(t, dir, "mv", "tracked.txt", "renamed.txt")
+	writeFixture(t, dir, "renamed.txt", "updated destination\n")
+	writeFixture(t, dir, "tracked.txt", "unselected replacement\n")
+	ctx := context.Background()
+	snap := snapshot(t, s.Inspect(ctx, source))
+	op := awaitOperation(t, s, s.StartStage(ctx, filesRequest(t, snap, "renamed.txt")))
+	succeeded(t, op)
+	if got := string(gitFixture(t, dir, "ls-files", "-z")); got != "renamed.txt\x00" {
+		t.Fatalf("recreated rename source staged without selection: %q", got)
+	}
+	if got := string(gitFixture(t, dir, "show", ":renamed.txt")); got != "updated destination\n" {
+		t.Fatalf("wrong destination contents: %q", got)
+	}
+	succeeded(t, awaitOperation(t, s, s.StartStage(ctx, filesRequest(t, op.AfterSnapshot, "tracked.txt"))))
+	if got := string(gitFixture(t, dir, "show", ":tracked.txt")); got != "unselected replacement\n" {
+		t.Fatalf("wrong replacement contents: %q", got)
 	}
 }
 

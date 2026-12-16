@@ -17,6 +17,17 @@ export type GitStatusSnapshot = ExpectedRepositoryState & {
   countsKnown: boolean; hasConflicts: boolean; busy: boolean; ahead: number; behind: number;
   entries: GitEntry[]; remotes: GitRemote[]; operationId: string;
 };
+
+/** A fast-forward pull must address the upstream of the captured, clean branch. */
+export function pullBlockReason(snapshot: GitStatusSnapshot): string | null {
+  if (snapshot.busy || snapshot.operationId || snapshot.gitOperation) return 'git.pullInProgress';
+  if (snapshot.detached || snapshot.unborn || !snapshot.branch) return 'git.pullDetached';
+  if (!snapshot.upstream.trim()) return 'git.pullNoUpstream';
+  if (snapshot.hasConflicts || snapshot.entries.length) return 'git.pullDirty';
+  if (snapshot.countsKnown && snapshot.ahead > 0 && snapshot.behind > 0) return 'git.pullDiverged';
+  return null;
+}
+
 export type EntrySelection = { entryId: string; diskRevision: string };
 /** Full refs/heads/<branch> at the API boundary. */
 export type PushTarget = { remoteId: string; remoteBranch: string; setUpstream: boolean };
@@ -27,28 +38,40 @@ export type GitDiff = {
   canOpenWorktree: boolean; message: string;
 };
 export type GitOperation = {
-  id: string; repository: RepositoryRef; kind: 'stage' | 'unstage' | 'commit' | 'push';
+  id: string; repository: RepositoryRef; kind: 'stage' | 'unstage' | 'commit' | 'push' | 'pull';
   state: 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'uncertain';
   resultCode: string; output: string; message: string; sequence: number; outputTruncated: boolean; hasExitCode: boolean; exitCode: number;
   startedAt: string; finishedAt: string; commitOID: string; remote: string; remoteBranch: string;
   mutationObserved: boolean; remoteUncertain: boolean; afterSnapshot: GitStatusSnapshot | null;
 };
 export type OperationEvent = { operationId: string; repository: RepositoryRef; sequence: number; state: GitOperation['state']; stream: string; chunk: string };
-export type StagePermit = { validate(): boolean };
+export type StagePermit = { validate(): boolean; useCapturedSnapshot?: boolean };
 export type StageDirtyChoice = 'save-and-stage' | 'stage-disk' | 'cancel';
 export type SourceControlState = {
   snapshot: GitStatusSnapshot | null; loading: boolean; error: { code: GitProblemCode; message: string } | null;
+  pending?: GitOperation['kind'];
   query: string; message: string; selectedIndexIds: string[]; selectedWorktreeIds: string[]; operations: GitOperation[];
 };
 export interface SourceControlController extends SourceControlState {
   refresh(): Promise<void>; setQuery(value: string): void; setMessage(value: string): void;
-  select(layer: GitLayer, id: string, selected: boolean): void; stage(ids: string[]): Promise<void>; unstage(ids: string[]): Promise<void>;
-  commit(): Promise<void>; push(target: PushTarget): Promise<void>; cancelOperation(id: string): Promise<void>;
+  select(layer: GitLayer, ids: string | string[], selected: boolean): void; stage(ids: string[]): Promise<void>; unstage(ids: string[]): Promise<void>;
+  commit(): Promise<void>; push(target: PushTarget): Promise<void>; pull(): Promise<void>; cancelOperation(id: string): Promise<void>;
 }
 
-/** Detach native or injected API objects before retaining them in memory. */
+export function inLayer(entry: GitEntry, layer: GitLayer) {
+  return layer === 'index' ? !['', '.', '?'].includes(entry.indexCode) : entry.kind === 'untracked' || !['', '.'].includes(entry.worktreeCode);
+}
+export function selectable(entry: GitEntry | undefined, layer: GitLayer) {
+  return !!entry && inLayer(entry, layer) && (layer === 'index' ? entry.canUnstage : entry.canStage);
+}
+
+// Only reuse our own deep copies. Object.isFrozen alone also accepts shallow
+// freezes from the bridge and would expose mutable entries to the store.
+const detached = new WeakSet<object>();
 export function immutableCopy<T>(value: T): T {
-  if (Array.isArray(value)) return Object.freeze(value.map(item => immutableCopy(item))) as T;
-  if (value && typeof value === 'object') return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, item]) => [key, immutableCopy(item)]))) as T;
-  return value;
+  if (!value || typeof value !== 'object' || detached.has(value)) return value;
+  const copy = Array.isArray(value) ? value.map(item => immutableCopy(item))
+    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, immutableCopy(item)]));
+  detached.add(copy);
+  return Object.freeze(copy) as T;
 }

@@ -83,6 +83,11 @@ type PushRequest struct {
 	RemoteBranch string        `json:"remoteBranch"`
 	SetUpstream  bool          `json:"setUpstream"`
 }
+type PullRequest struct {
+	Repository RepositoryRef `json:"repository"`
+	Expected   Expectation   `json:"expected"`
+	Upstream   string        `json:"upstream"`
+}
 type DiffRequest struct {
 	Repository RepositoryRef `json:"repository"`
 	Expected   Expectation   `json:"expected"`

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { Bot, TerminalSquare, ScrollText, Network, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Bot, TerminalSquare, ScrollText, Network, PanelLeftClose, PanelLeftOpen, PanelRightOpen } from "lucide-react";
 import Sidebar, { Page } from "./components/Sidebar";
 import WindowControls from "./components/WindowControls";
 import Dashboard from "./pages/Dashboard";
@@ -22,13 +22,13 @@ import { useDocumentWorkspace } from "./components/documents/useDocumentWorkspac
 import { useDocumentShutdown } from "./components/documents/useDocumentShutdown";
 import { workspaceDocumentApi } from "./components/documents/api";
 import type { ActiveSurface, NavigatorTab, WorkspaceContextRef, WorkspaceSelection, WorkspaceView } from "./components/workspace/types";
-import { WorkspaceNavigator } from "./components/workspace/WorkspaceNavigator";
+import { WorkspaceNavigator, navigatorTabs, navigatorLabels } from "./components/workspace/WorkspaceNavigator";
 import { readNavigationPreferences, updateNavigationPreferences, writeNavigationPreferences, type NavigationPreferencesPatch } from "./components/workspace/navigationPreferences";
 import { WorkspaceFilesPanel } from "./components/documents/WorkspaceFilesPanel";
 import type { WorkspaceDocumentRef } from "./components/documents/types";
-import { useSourceControl } from "./components/sourcecontrol/useSourceControl";
+import type { SourceControlOptions } from "./components/sourcecontrol/useSourceControl";
 import { sourceControlApi } from "./components/sourcecontrol/api";
-import { SourceControlPanel } from "./components/sourcecontrol/SourceControlPanel";
+import { WorkspaceSourceControl } from "./components/sourcecontrol/SourceControlPanel";
 import { useGitReviews } from "./components/sourcecontrol/useGitReviews";
 import { useStageDocuments } from "./components/sourcecontrol/useStageDocuments";
 import { StageDirtyDialog } from "./components/sourcecontrol/StageDirtyDialog";
@@ -293,15 +293,21 @@ function MainApp() {
   const [outerWidth, setOuterWidth] = useState(1200);
   const navigationArea = useRef<HTMLDivElement>(null);
   // Eligibility never depends on the width reserved by the sidebar itself.
-  const drawer = outerWidth - navigation.sidebarWidth < 720;
-  const panelActive = (tab: NavigatorTab) => page === 'terminal' && navigation.sidebarVisible && navigation.sidebarTab === tab;
+  // Keep the 240px navigator docked beside a single 400px surface. It
+  // doesn't need room for the terminal AND editor to stay on screen.
+  const drawer = outerWidth < 640;
+  const [drawerDismissed, setDrawerDismissed] = useState(false);
+  const navigatorVisible = navigation.sidebarVisible && !(drawer && drawerDismissed);
+  const panelActive = (tab: NavigatorTab) => page === 'terminal' && navigatorVisible && navigation.sidebarTab === tab;
   const [availableWidth, setAvailableWidth] = useState(1000);
   const [windowFocused, setWindowFocused] = useState(document.hasFocus());
   const workspaceArea = useRef<HTMLDivElement>(null);
   const documentSurface = useRef<HTMLDivElement>(null);
   const resizePointer = useRef<number | null>(null);
   const compact = availableWidth < 720;
-  const documents = useDocumentWorkspace({ pageActive: page === "terminal" && (!compact || compactView === "documents"), windowFocused, api: workspaceDocumentApi });
+  const [gitDocumentOpen, setGitDocumentOpen] = useState(false);
+  const editorContext = navigation.sidebarTab === 'files' || (navigation.sidebarTab === 'git' && gitDocumentOpen);
+  const documents = useDocumentWorkspace({ pageActive: page === "terminal" && editorContext && (!compact || compactView === "documents"), windowFocused, api: workspaceDocumentApi });
   const stage = useStageDocuments(documents);
   const stagePending = useRef(false);
   const decisionBlocked = !!documents.decision || !!stage.decision || documents.handoffPending;
@@ -317,14 +323,26 @@ function MainApp() {
     return documents.confirmCloseAll();
   } });
   const reviews = useGitReviews(sourceControlApi);
-  const sourceControl = useSourceControl({ context: workspaceContext, active: panelActive('git'), windowFocused,
+  const hasDocuments = !!(documents.tabs.length || reviews.tabs.length || documents.failedOpen);
+  const editorOpen = hasDocuments && editorContext && documents.visible;
+  const showEditorButton = hasDocuments && !editorOpen && navigation.sidebarTab === 'files';
+  useEffect(() => {
+    if (!editorOpen && activeSurface === 'documents') {
+      setActiveSurface('terminal');
+      setCompactView('terminal');
+    }
+  }, [editorOpen, activeSurface]);
+  const sourceControl: SourceControlOptions = { context: workspaceContext, active: panelActive('git'), windowFocused,
     beforeStage: async (snapshot, entries) => {
       if (actionsBlocked()) return null;
       stagePending.current = true;
       try { return await stage.beforeStage(snapshot, entries); } finally { stagePending.current = false; }
     },
-  });
-  const claimDocuments = useCallback(() => { if (!blocked.current && !stagePending.current) setActiveSurface("documents"); }, []);
+  };
+  const claimDocuments = useCallback(() => {
+    if (blocked.current || stagePending.current) return;
+    setActiveSurface("documents"); setCompactView("documents");
+  }, []);
   const claimNavigator = useCallback(() => { if (!blocked.current && !stagePending.current) setActiveSurface("navigator"); }, []);
   const changeSurface = useCallback((surface: ActiveSurface) => {
     if (blocked.current || stagePending.current) return;
@@ -337,14 +355,21 @@ function MainApp() {
   }, []);
   const openWorkspaceFiles = useCallback((_context: WorkspaceContextRef | null) => {
     if (blocked.current || stagePending.current) return;
+    setDrawerDismissed(false);
     updateNavigation({ sidebarVisible: true, sidebarTab: 'files' });
     claimNavigator();
   }, [updateNavigation, claimNavigator]);
   const revealEditor = () => {
     if (actionsBlocked()) return false;
+    setGitDocumentOpen(navigation.sidebarTab === 'git');
     documents.setVisible(true); changeSurface('documents');
-    if (drawer) updateNavigation({ sidebarVisible: false });
+    if (drawer) setDrawerDismissed(true);
     return true;
+  };
+  const hideEditor = () => {
+    if (actionsBlocked()) return;
+    documents.setVisible(false);
+    changeSurface('terminal');
   };
   const openDocument = (ref: WorkspaceDocumentRef) => {
     if (!revealEditor()) return;
@@ -352,6 +377,8 @@ function MainApp() {
   };
   const selectNavigator = (tab: NavigatorTab) => {
     if (actionsBlocked()) return;
+    setDrawerDismissed(false);
+    if (tab !== navigation.sidebarTab) setGitDocumentOpen(false);
     updateNavigation({ sidebarVisible: true, sidebarTab: tab }); claimNavigator();
     if (tab === 'files' && workspaceSelection.kind === 'ssh') {
       seqRef.current += 1; setOpenFilesRequest({ seq: seqRef.current });
@@ -480,6 +507,7 @@ function MainApp() {
     if (actionsBlocked()) return;
     seqRef.current += 1;
     setOpenRequest({ kind: "project", name, terminalKind, seq: seqRef.current });
+    hideEditor();
     setPage("terminal");
   };
 
@@ -788,7 +816,8 @@ function MainApp() {
           </div>
           <div className="absolute inset-0" style={{ display: page === "projects" ? "block" : "none" }}>
             <FrameworkCommandsProvider value={{ ...frameworkCatalog, run: frameworkRunner.run }}>
-              <Projects flash={flash} openProject={dashboardProject} onOpenRuntimeDownloads={openRuntimeDownloads} onOpenLocalHttps={goToLocalHttps} onOpenTerminal={requestProjectTerminal} onRunCommand={requestProjectCommand} onOpenAgent={requestAgentTerminal} onOpenCron={requestProjectCron} openNewProject={newProjectReq ?? undefined} agentSessionsEnabled={agentSessionsEnabled} />
+              <Projects active={page === 'projects'} windowFocused={windowFocused} buffers={documents.buffers} beforeStage={sourceControl.beforeStage}
+                flash={flash} openProject={dashboardProject} onOpenRuntimeDownloads={openRuntimeDownloads} onOpenLocalHttps={goToLocalHttps} onOpenTerminal={requestProjectTerminal} onRunCommand={requestProjectCommand} onOpenAgent={requestAgentTerminal} onOpenCron={requestProjectCron} openNewProject={newProjectReq ?? undefined} agentSessionsEnabled={agentSessionsEnabled} />
             </FrameworkCommandsProvider>
           </div>
           <div className="absolute inset-0" style={{ display: page === "ssh" ? "block" : "none" }}>
@@ -819,7 +848,7 @@ function MainApp() {
           </div>
           <div className="absolute inset-0" style={{ display: page === "terminal" ? "block" : "none" }}>
             <div ref={navigationArea} data-testid="workspace-navigation-area" className="glass workspace-frame relative flex h-full min-h-0 overflow-hidden p-0">
-              <WorkspaceNavigator preferences={navigation} active={page === 'terminal'} compact={drawer}
+              <WorkspaceNavigator preferences={{ ...navigation, sidebarVisible: navigatorVisible }} active={page === 'terminal'} compact={drawer}
                 onUpdate={patch => { if (patch.sidebarTab) selectNavigator(patch.sidebarTab); else updateNavigation(patch); }} onClaimNavigator={claimNavigator}
                 panels={{
                   agents: <Agents active={panelActive('agents')} flash={flash} enabled={agentSessionsEnabled} enabling={agentFeatureSaving}
@@ -829,26 +858,29 @@ function MainApp() {
                     onLaunch={requestAgentTerminal} autoSwitch={agentAutoSwitch} onAutoSwitchChange={setAgentAutoSwitch} autoSwitchWaiting={agentAutoSwitchWaiting} />,
                   files: <WorkspaceFilesPanel selection={workspaceSelection} context={workspaceContext} active={panelActive('files')}
                     onSelectProject={projectName => { setManualProjectContext({ kind: 'project', projectName }); claimNavigator(); }} onOpenDocument={openDocument} onClaimNavigator={claimNavigator} />,
-                  git: <SourceControlPanel controller={sourceControl} onClaimNavigator={claimNavigator} onOpenDocument={openDocument}
+                  git: <WorkspaceSourceControl options={sourceControl} buffers={documents.buffers} onClaimNavigator={claimNavigator} onOpenDocument={openDocument}
                     onOpenReview={(ref, expected, entryId, layer, root) => { if (revealEditor()) void reviews.open(ref, expected, entryId, layer, root); }} />,
                 }} />
               <section className="flex min-w-0 flex-1 flex-col">
-                <header className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-white/[0.08] px-2 text-xs text-white/60">
-                  {!navigation.sidebarVisible && <button type="button" aria-label={t('workspace.navigation.show')} title={t('workspace.navigation.show')} aria-controls="workspace-navigator" aria-expanded={false}
-                    className="workspace-icon-button shrink-0" onClick={() => selectNavigator(navigation.sidebarTab)}><PanelLeftOpen aria-hidden="true" className="h-4 w-4"/></button>}
-                  <button type="button" aria-pressed={documents.visible} aria-label={t(documents.visible ? 'workspace.navigation.hideEditor' : 'workspace.navigation.showEditor')}
-                    className="ml-auto shrink-0 rounded px-2 py-1 hover:bg-white/10" onClick={() => {
-                      if (actionsBlocked()) return;
-                      if (documents.visible) { documents.setVisible(false); changeSurface('terminal'); } else revealEditor();
-                    }}>{t('workspace.navigation.editor')}</button>
-                </header>
+                {(!navigatorVisible || showEditorButton) && <header className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-white/10 px-2 text-xs text-white/70">
+                  {!navigatorVisible && <>
+                    <button type="button" aria-label={t('workspace.navigation.show')} title={t('workspace.navigation.show')} aria-controls="workspace-navigator" aria-expanded={false}
+                      className="workspace-icon-button shrink-0" onClick={() => selectNavigator(navigation.sidebarTab)}><PanelLeftOpen aria-hidden="true" className="h-4 w-4"/></button>
+                    {navigatorTabs.map(tab => <button key={tab} type="button" onClick={() => selectNavigator(tab)}
+                      className="rounded px-2 py-1 hover:bg-white/10 hover:text-white">{t(navigatorLabels[tab])}</button>)}
+                  </>}
+                  {showEditorButton && <button type="button" aria-label={t('workspace.navigation.showEditor')} title={t('workspace.navigation.showEditor')}
+                    className="ml-auto inline-flex items-center gap-1.5 rounded px-2 py-1 hover:bg-white/10" onClick={revealEditor}>
+                    <PanelRightOpen aria-hidden="true" className="h-4 w-4"/>{t('documents.title')} ({documents.tabs.length + reviews.tabs.length})
+                  </button>}
+                </header>}
                 <div ref={workspaceArea} data-testid="workspace-surfaces" className="relative flex min-h-0 flex-1 flex-col">
-                  {compact && documents.visible && <div className="flex shrink-0 gap-2 border-b border-white/10 p-1 text-xs" role="tablist">
-                    <button role="tab" aria-selected={compactView === "terminal"} onClick={() => changeSurface("terminal")}>{t("terminal.app.terminalLabel")}</button>
-                    <button role="tab" aria-selected={compactView === "documents"} onClick={() => changeSurface("documents")}>{t("documents.title")}</button>
+                  {compact && editorOpen && <div className="flex shrink-0 gap-1 border-b border-white/10 p-1 text-xs" role="tablist">
+                    <button role="tab" className="rounded px-3 py-1.5 text-white/60 aria-selected:bg-white/10 aria-selected:text-white" aria-selected={compactView === "terminal"} onClick={() => changeSurface("terminal")}>{t("terminal.app.terminalLabel")}</button>
+                    <button role="tab" className="rounded px-3 py-1.5 text-white/60 aria-selected:bg-white/10 aria-selected:text-white" aria-selected={compactView === "documents"} onClick={() => changeSurface("documents")}>{t("documents.title")}</button>
                   </div>}
                   <div className="flex min-h-0 flex-1">
-                    <div data-testid="terminal-surface" className="min-w-0 flex-1" style={{ display: compact && documents.visible && compactView === "documents" ? "none" : "block" }}>
+                    <div data-testid="terminal-surface" className="min-w-0 flex-1" style={{ display: compact && editorOpen && compactView === "documents" ? "none" : "block" }}>
                       <TerminalWorkspace
                         transferSlot={transferSlot}
                         openRequest={openRequest}
@@ -862,13 +894,13 @@ function MainApp() {
                         openFilesRequest={openFilesRequest}
                         onOpenWorkspaceFiles={openWorkspaceFiles}
                         flash={flash}
-                        active={page === "terminal" && (!compact || !documents.visible || compactView === "terminal")}
+                        active={page === "terminal" && (!compact || !editorOpen || compactView === "terminal")}
                       />
                     </div>
                     <div role="separator" aria-label={t("documents.title")} aria-orientation="vertical" tabIndex={0}
                       aria-valuemin={20} aria-valuemax={80} aria-valuenow={documents.panelPercent}
                       className="w-1.5 shrink-0 cursor-col-resize bg-white/10 hover:bg-accent/60 focus:bg-accent/60"
-                      style={{ display: documents.visible && !compact ? "block" : "none", touchAction: "none" }}
+                      style={{ display: editorOpen && !compact ? "block" : "none", touchAction: "none" }}
                       onPointerDown={event => { if (event.button !== 0) return; resizePointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); claimDocuments(); }}
                       onPointerMove={event => {
                         if (resizePointer.current !== event.pointerId) return;
@@ -878,8 +910,8 @@ function MainApp() {
                       onPointerUp={() => { resizePointer.current = null; }} onPointerCancel={() => { resizePointer.current = null; }}
                       onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); claimDocuments(); documents.setPanelPercent(Math.min(80, Math.max(20, documents.panelPercent + (event.key === "ArrowLeft" ? 2 : -2)))); } }}
                     />
-                    <div ref={documentSurface} data-testid="document-surface" className="min-w-0 shrink-0" style={{ width: compact ? "100%" : `${Math.max(400, availableWidth * documents.panelPercent / 100)}px`, display: documents.visible && (!compact || compactView === "documents") ? "block" : "none" }}>
-                      <DocumentWorkspace controller={documents} reviews={reviews} context={workspaceContext} active={page === 'terminal' && documents.visible && (!compact || compactView === 'documents')} onClaimDocuments={claimDocuments} />
+                    <div ref={documentSurface} data-testid="document-surface" role="region" aria-label={t('workspace.navigation.editor')} className="min-w-0 shrink-0" style={{ width: compact ? "100%" : `${Math.max(400, availableWidth * documents.panelPercent / 100)}px`, display: editorOpen && (!compact || compactView === "documents") ? "block" : "none" }}>
+                      <DocumentWorkspace controller={documents} reviews={reviews} context={workspaceContext} active={page === 'terminal' && editorOpen && (!compact || compactView === 'documents')} onClaimDocuments={claimDocuments} onHide={hideEditor} />
                     </div>
                   </div>
                 </div>

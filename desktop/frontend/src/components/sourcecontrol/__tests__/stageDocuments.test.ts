@@ -26,10 +26,18 @@ it('stage replacement root does not adopt old buffer at the same canonical path'
 it('rename checks both dirty endpoints and saves only affected buffers', async () => {
   const { documents, stage, api } = await setup(); await documents.open(ref('p', 'old.ts')); documents.edit(documents.state.activeBufferId!, 'old');
   await documents.open(ref('p', 'unrelated.ts')); documents.edit(documents.state.activeBufferId!, 'unrelated');
-  const pending = stage.beforeStage(snapshot(), [{ ...entry(), originalPath: 'old.ts' }]);
+  const pending = stage.beforeStage(snapshot(), [{ ...entry(), worktreeCode: 'R', originalPath: 'old.ts' }]);
   expect(stage.getDecision()).toMatchObject({ label: 'Checkout P', path: '/p', names: ['src/one.ts', 'old.ts'] });
   stage.choose('save-and-stage'); expect((await pending)?.validate()).toBe(true); expect(api.save).toHaveBeenCalledTimes(2);
   expect(documents.state.buffers.find(b => b.references[0].relativePath === 'unrelated.ts')?.dirty).toBe(true);
+});
+it.each(['C', 'R'])('does not save the unrelated original when staging edits to an indexed %s destination', async indexCode => {
+  const { documents, stage, api } = await setup();
+  const permit = await stage.beforeStage(snapshot(), [{ ...entry('other', 'new.ts'), indexCode, originalPath: 'src/one.ts' }]);
+  expect(stage.getDecision()).toBeNull();
+  expect(permit?.validate()).toBe(true);
+  expect(api.save).not.toHaveBeenCalled();
+  expect(documents.state.buffers[0].dirty).toBe(true);
 });
 it.each(['conflict', 'io_error'] as const)('failed %s save refuses stage', async code => {
   const { api, documents, stage } = await setup(); vi.mocked(api.save).mockResolvedValue({ code, message: 'failed' });

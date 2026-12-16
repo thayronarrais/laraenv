@@ -18,7 +18,10 @@ export class StageDocuments {
   dispose = () => this.choose('cancel');
   beforeStage = async (snapshot: GitStatusSnapshot, entries: GitEntry[]): Promise<StagePermit | null> => {
     if (this.resolve) return null;
-    const paths = new Set(entries.flatMap(entry => [entry.relativePath, entry.originalPath].filter(Boolean)));
+    // Match the native stage pathspec. A copy source or a file recreated
+    // after a staged rename is a separate edit, even when its buffer is dirty.
+    const paths = new Set(entries.flatMap(entry => entry.worktreeCode === 'R' && entry.originalPath
+      ? [entry.relativePath, entry.originalPath] : [entry.relativePath]));
     const root = snapshot.repository.rootKey;
     // Only references validated into a live buffer confer authority. Restored tab paths do not.
     const matches = (buffer: DocumentBuffer) => buffer.references.some(ref => ref.rootKey === root && paths.has(ref.relativePath));
@@ -32,7 +35,9 @@ export class StageDocuments {
     };
     const clean = (id: string) => { const b = this.documents.getBuffer(id); return !!b && b.status === 'ready' && !b.dirty && !b.pendingDiskSnapshot; };
     const permit = { validate: () => identityValid() && affected.every(b => clean(b.id)) };
-    if (!affected.some(buffer => buffer.dirty)) return permit;
+    // Nothing was saved or resolved through a dialog. Native stage checks the
+    // captured revision under its lock, so another status round trip adds no safety.
+    if (!affected.some(buffer => buffer.dirty)) return { ...permit, useCapturedSnapshot: true };
     const choice = await new Promise<StageDirtyChoice>(resolve => {
       this.resolve = resolve;
       this.publish(immutableCopy({ id: `stage-${++nextDecision}`, repository: snapshot.repository, label: snapshot.root.label, path: snapshot.root.path,

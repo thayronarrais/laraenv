@@ -27,7 +27,7 @@ it('keeps the captured decision outside the changed checkout panel and conserves
 });
 it('blocks the native stage when a new edit arrives during the post-save Git refresh', async () => {
   const documentAPI = fakeAPI(); const status = deferred<any>(); const s = snapshot();
-  const api: SourceControlAPI = { resolve: async () => ok(s), status: vi.fn(() => status.promise), diff: vi.fn(), stage: vi.fn(), unstage: vi.fn(), commit: vi.fn(), push: vi.fn(), operation: vi.fn(), cancel: vi.fn(), subscribeOperations: () => () => {} };
+  const api: SourceControlAPI = { resolve: async () => ok(s), status: vi.fn(() => status.promise), diff: vi.fn(), stage: vi.fn(), unstage: vi.fn(), commit: vi.fn(), push: vi.fn(), pull: vi.fn(), operation: vi.fn(), cancel: vi.fn(), subscribeOperations: () => () => {} };
   const hook = renderHook(() => {
     const documents = useDocumentWorkspace({ api: documentAPI, pageActive: false, windowFocused: true }); const stage = useStageDocuments(documents);
     const git = useSourceControl({ context: s.repository.context, active: true, windowFocused: true, api, beforeStage: stage.beforeStage });
