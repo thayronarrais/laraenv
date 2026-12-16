@@ -28,8 +28,7 @@ describe("monaco bootstrap", () => {
     loader.init().catch(() => {});
 
     const sources = [...document.querySelectorAll("script")].map((s) => s.getAttribute("src") ?? "");
-    expect(sources).toContain("/vs/loader.js");
-    expect(sources.some((s) => /^(https?:)?\/\//.test(s))).toBe(false);
+    expect(sources).toEqual([new URL("/vs/loader.js", location.href).href]);
   });
 
   it("vendors the Monaco AMD bundle where that path resolves", async () => {

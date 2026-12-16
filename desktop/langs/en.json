@@ -3194,6 +3194,11 @@
     }
   },
   "git": {
+    "filterFiles": "Filter files",
+    "treeView": "Folder tree",
+    "listView": "File list",
+    "selectedCount": "{{count}} selected",
+    "commitStaged": "Commit {{count}} staged",
     "openProject": "Open Git for {{project}}",
     "pull": "Pull",
     "pullHint": "Update from {{upstream}} by fast-forward only",

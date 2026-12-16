@@ -3212,6 +3212,11 @@
     }
   },
   "git": {
+    "filterFiles": "Filtrar arquivos",
+    "treeView": "Árvore de pastas",
+    "listView": "Lista de arquivos",
+    "selectedCount": "Selecionados ({{count}})",
+    "commitStaged": "Commit ({{count}} preparados)",
     "openProject": "Abrir Git de {{project}}",
     "pull": "Pull",
     "pullHint": "Atualizar a partir de {{upstream}} apenas por fast-forward",

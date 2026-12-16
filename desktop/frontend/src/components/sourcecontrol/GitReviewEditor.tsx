@@ -34,7 +34,12 @@ function TextReview({ tab, inline }: { tab: GitReviewTab; inline: boolean }) {
           const language = languageForPath(tab.relativePath);
           owned.original = monaco.editor.createModel(tab.diff!.original.text, language, monaco.Uri.parse(`inmemory://git-review/${tab.id}/original`));
           owned.modified = monaco.editor.createModel(tab.diff!.modified.text, language, monaco.Uri.parse(`inmemory://git-review/${tab.id}/modified`));
-          owned.widget = monaco.editor.createDiffEditor(host.current, { theme: 'vs-dark', readOnly: true, originalEditable: false, automaticLayout: true, renderSideBySide: !currentInline.current, occurrencesHighlight: 'off' });
+          owned.widget = monaco.editor.createDiffEditor(host.current, {
+            theme: 'vs-dark', readOnly: true, originalEditable: false, automaticLayout: true,
+            renderSideBySide: !currentInline.current, occurrencesHighlight: 'off',
+            fontSize: 13, lineHeight: 20, lineNumbersMinChars: 3, minimap: { enabled: false },
+            scrollBeyondLastLine: false, renderOverviewRuler: false, scrollbar: { verticalScrollbarSize: 8 },
+          });
           widget.current = owned.widget;
           owned.widget.setModel({ original: owned.original, modified: owned.modified });
           setReady(true);
@@ -59,7 +64,7 @@ export function GitReviewEditor({ tab }: { tab: GitReviewTab }) {
     const observer = new ResizeObserver(measure); observer.observe(element); return () => observer.disconnect();
   }, []);
   return <section ref={container} className="flex h-full min-h-0 min-w-0 flex-col" aria-label={`${t('git.review')} · ${tab.root.label} · ${tab.root.path} · ${tab.relativePath} · ${t(layerLabels[tab.layer])}`}>
-    <header className="shrink-0 min-w-0 border-b border-white/10 px-3 py-2 text-xs" title={`${tab.root.path.replace(/[\\/]$/, '')}/${tab.relativePath}`}>
+    <header className="git-review-heading shrink-0 min-w-0 border-b border-white/10 px-3 py-2 text-xs" title={`${tab.root.path.replace(/[\\/]$/, '')}/${tab.relativePath}`}>
       <p className="truncate">{tab.root.label} · {tab.relativePath || t('git.review')} · {t(layerLabels[tab.layer])}</p>
       <p className="truncate text-white/50">{tab.root.path}</p>
     </header>

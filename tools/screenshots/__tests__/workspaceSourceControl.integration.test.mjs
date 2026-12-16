@@ -46,6 +46,20 @@ const calls = (page, method) => page.evaluate(method => window.__sc.calls.filter
 const models = page => page.evaluate(() => window.monaco.editor.getModels().map(model => ({ id: model.id, uri: model.uri.toString(), text: model.getValue() })));
 async function showTab(page, name) { const show = page.getByRole('button', { name: 'Show navigator', exact: true }); if(await show.isVisible()) await show.click(); await page.getByRole('tablist', {name:'Workspace navigation',exact:true}).getByRole('tab', { name, exact: true }).click(); }
 async function showGit(page) { await showTab(page, 'Git'); await group(page, 'worktree').waitFor(); }
+async function expandIndex(page) {
+  const toggle = group(page, 'index').getByRole('button', { name: 'Staged changes', exact: true });
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+}
+async function showTerminal(page) {
+  await page.locator('#workspace-navigator').getByRole('button', { name: 'Terminal', exact: true }).click();
+  await page.locator('.xterm:visible').waitFor();
+}
+async function switchCheckout(page, name) {
+  await showTerminal(page);
+  await page.getByTestId('terminal-surface').getByText(name, { exact: true }).click();
+  await showGit(page);
+  await git(page).locator('.git-checkout').getByText(name, { exact: true }).waitFor();
+}
 async function clean(run, name) {
   const missingBindings = await run.page.evaluate(() => window.__harness.missing);
   const receipt = { externalRequests: run.externalRequests, missingBindings, pageErrors: run.pageErrors, nativeDialogs: run.nativeDialogs };
@@ -95,6 +109,9 @@ describe('Source control in the production browser with real Monaco and xterm', 
       }
       expect(await page.getByTestId('document-surface').isVisible()).toBe(false);
       expect(await page.getByRole('button', { name: /^(Hide|Show) editor$/ }).count()).toBe(0);
+      expect(await page.getByTestId('terminal-surface').isVisible()).toBe(false);
+      expect((await page.locator('#workspace-navigator').boundingBox()).width).toBeGreaterThan(1250);
+      await showTerminal(page);
       const fills = await page.evaluate(() => {
         const surface = document.querySelector('[data-testid=terminal-surface]');
         return surface.getBoundingClientRect().width === document.querySelector('[data-testid=workspace-surfaces]').getBoundingClientRect().width && document.querySelector('[data-testid=terminal-group]').getBoundingClientRect().width === surface.clientWidth;
@@ -156,6 +173,17 @@ describe('Source control in the production browser with real Monaco and xterm', 
     try {
       for(const name of ['Agents','Files','Git']) expect(await page.getByRole('tab', {name, exact:true}).count()).toBe(1);
       for(const name of ['Agents','Files','Git']) expect(await page.getByRole('button', {name, exact:true}).count()).toBe(0);
+      // Files keeps its resizable rail. Git must use the entire workspace whichever width was saved.
+      const nav = page.getByRole('complementary', { name: 'Workspace navigation', exact: true });
+      const resize = nav.getByRole('separator', { name: 'Resize navigator', exact: true });
+      for (const [key, width] of [['Home', 240], ['End', 420]]) {
+        await resize.focus();
+        await page.keyboard.press(key);
+        expect(await resize.getAttribute('aria-valuenow')).toBe(String(width));
+        const layout = await measure(page, 'polished-files-sidebar-' + width, '[data-testid=document-surface] .monaco-editor');
+        expect(layout.navigator.width).toBe(width);
+        expect(layout.widget.width).toBeGreaterThanOrEqual(300);
+      }
       await page.evaluate(() => {
         const base={ originalPath:'', indexCode:'.', worktreeCode:'M', kind:'tracked', submoduleState:'', headOID:'head', indexOID:'index', headMode:'100644', indexMode:'100644', worktreeMode:'100644', canStage:true, canUnstage:false, disabledReason:'' };
         const file=(id,path)=>({...base,id,relativePath:path,displayPath:path});
@@ -167,32 +195,38 @@ describe('Source control in the production browser with real Monaco and xterm', 
       await out().focus();await page.keyboard.press('Enter');expect(await out().getAttribute('aria-expanded')).toBe('false');expect(await work.getByRole('checkbox',{name:'Select working tree file out/deep/a.ts',exact:true}).count()).toBe(0);
       await git(page).getByLabel('Search changed paths',{exact:true}).fill('a.ts');
       expect(await work.getByRole('checkbox',{name:'Select working tree file out/deep/a.ts',exact:true}).isChecked()).toBe(true);
-      const stage=work.getByRole('button',{name:'Stage files in folder out (1)',exact:true});await reachable(stage);await stage.click();
+      // The filtered path is now a single chain; stage only its visible match.
+      const stage=work.getByRole('button',{name:'Stage files in folder out/deep (1)',exact:true});await reachable(stage);await stage.click();
       await page.waitForFunction(()=>window.__sc.calls.some(c=>c.method==='stage'));
       expect((await calls(page,'stage')).at(-1).request.entries).toEqual([{entryId:'nested-a',diskRevision:''}]);
       await git(page).getByLabel('Search changed paths',{exact:true}).fill('');expect(await out().getAttribute('aria-expanded')).toBe('false');
       await showTab(page,'Files');await showGit(page);expect(await out().getAttribute('aria-expanded')).toBe('false');
-      await page.getByTestId('terminal-surface').getByText('worktree-b',{exact:true}).click();await git(page).getByText('worktree-b',{exact:true}).waitFor();expect(await out().getAttribute('aria-expanded')).toBe('true');
-      await page.getByTestId('terminal-surface').getByText('worktree-a',{exact:true}).click();await git(page).getByText('worktree-a',{exact:true}).waitFor();expect(await out().getAttribute('aria-expanded')).toBe('false');
-      await page.getByRole('button',{name:'Hide navigator',exact:true}).click();const reopen=page.getByRole('button',{name:'Show navigator',exact:true});await reachable(reopen);expect(await reopen.getAttribute('aria-controls')).toBe('workspace-navigator');await reopen.click();expect(await out().getAttribute('aria-expanded')).toBe('false');
+      await switchCheckout(page, 'worktree-b'); expect(await out().getAttribute('aria-expanded')).toBe('true');
+      await switchCheckout(page, 'worktree-a'); expect(await out().getAttribute('aria-expanded')).toBe('false');
+      await showTerminal(page);
+      const reopen=page.getByRole('button',{name:'Show navigator',exact:true});await reachable(reopen);expect(await reopen.getAttribute('aria-controls')).toBe('workspace-navigator');await reopen.click();expect(await out().getAttribute('aria-expanded')).toBe('false');
       await work.getByRole('button',{name:'Working tree changes',exact:true}).click();expect(await out().count()).toBe(0);await work.getByRole('button',{name:'Working tree changes',exact:true}).click();
       await out().click();const blocked=work.getByRole('button',{name:'Stage file out/deep/bad\\xff.ts',exact:true});expect(await blocked.isDisabled()).toBe(true);expect(await work.getByRole('button',{name:'Open file out/deep/bad\\xff.ts',exact:true}).isDisabled()).toBe(true);
-      await git(page).getByLabel('Commit message',{exact:true}).fill('large checkout draft');await reachable(git(page).getByRole('button',{name:'Commit',exact:true}));
+      await git(page).getByLabel('Commit message',{exact:true}).fill('large checkout draft');await reachable(git(page).getByRole('button',{name:/^Commit\b/}));
       await work.getByRole('button', { name: 'Open file README.md', exact: true }).click();
       await page.getByRole('button', { name: 'Source', exact: true }).click();
       await source(page).waitFor();
       expect((await measure(page,'polished-git-wide-1366','.monaco-editor')).widget.width).toBeGreaterThanOrEqual(400);
-      const nav=page.getByRole('complementary',{name:'Workspace navigation',exact:true});
+      expect(await resize.count()).toBe(0);
+      expect((await nav.boundingBox()).width).toBeGreaterThan(1100);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('laraenv.workspaceNavigation')).sidebarWidth)).toBe(420);
+      const long = work.getByRole('button', { name: /^Stage file attachments\/.*long-file-0\.ts$/ });
+      await reachable(long);
+      expect(await long.evaluate(el => { const row = el.closest('li'); return row.scrollWidth <= row.clientWidth; })).toBe(true);
       await git(page).locator('.git-changes-scroll').evaluate(el=>{el.scrollTop=0;});
-      for(const width of [240,420]) { const resize=nav.getByRole('separator',{name:'Resize navigator',exact:true});await resize.focus();await page.keyboard.press(width===240?'Home':'End');expect(await resize.getAttribute('aria-valuenow')).toBe(String(width));expect((await measure(page,'polished-git-sidebar-'+width,'.monaco-editor')).widget.width).toBeGreaterThanOrEqual(400);
-        const long=work.getByRole('button',{name:/^Stage file attachments\/.*long-file-0\.ts$/});await reachable(long);
-        expect(await long.evaluate(el=>{const row=el.closest('li');return row.scrollWidth<=row.clientWidth;})).toBe(true);
-        await git(page).locator('.git-changes-scroll').evaluate(el=>{el.scrollTop=0;}); }
       await git(page).getByLabel('Search changed paths',{exact:true}).fill('out/');
       await measure(page,'polished-nested-actions','.monaco-editor');
       await git(page).getByLabel('Search changed paths',{exact:true}).fill('');
       await page.setViewportSize({width:1000,height:768});await page.getByRole('button',{name:'Collapse navigation',exact:true}).click();expect((await measure(page,'polished-git-docked-1000','.monaco-editor')).widget.width).toBeGreaterThanOrEqual(400);
-      await page.getByRole('button',{name:'Hide navigator',exact:true}).click();await page.getByRole('button',{name:'Show navigator',exact:true}).click();await reachable(git(page).getByRole('button',{name:'Push',exact:true}));
+      await showTerminal(page);
+      await page.getByRole('button',{name:'Show navigator',exact:true}).click();
+      await git(page).getByRole('button', {name:'Push…',exact:true}).click();
+      await reachable(git(page).getByRole('button',{name:'Push',exact:true}));
       expect(await page.evaluate(()=>window.__sc.stops)).toEqual([]);expect(await page.evaluate(()=>window.__sc.spawns)).toEqual(['worktree-a','worktree-b']);
       await clean(run,'polished-git');
     } finally {await run.context.close();}
@@ -209,8 +243,7 @@ describe('Source control in the production browser with real Monaco and xterm', 
       await git(page).getByRole('button', { name: 'Refresh', exact: true }).click();
       await review().click();
       await page.waitForFunction(() => !!window.__sc.releaseDiff);
-      await page.getByTestId('terminal-surface').getByText('worktree-b', { exact: true }).click();
-      await git(page).getByText('worktree-b', { exact: true }).waitFor();
+      await switchCheckout(page, 'worktree-b');
       await review().click();
       await page.waitForFunction(() => window.monaco.editor.getModels().some(m => m.getValue() === 'NEW disk bytes'));
       await page.evaluate(() => { window.__sc.holdDiff = false; window.__sc.releaseDiff(); });
@@ -225,8 +258,7 @@ describe('Source control in the production browser with real Monaco and xterm', 
       expect(await aTabs.last().getAttribute('title')).toBe('C:/fake/worktree-a/README.md');
       expect(await git(page).getByText('worktree-b', { exact: true }).isVisible()).toBe(true);
       expect((await models(page)).filter(m => old.some(o => o.uri === m.uri))).toEqual(old);
-      await page.getByTestId('terminal-surface').getByText('worktree-a', { exact: true }).click();
-      await git(page).getByText('worktree-a', { exact: true }).waitFor();
+      await switchCheckout(page, 'worktree-a');
       const count = (await models(page)).length;
       await review().click();
       await page.waitForFunction(() => window.__sc.calls.filter(c => c.method === 'diff').length === 4);
@@ -278,6 +310,7 @@ describe('Source control in the production browser with real Monaco and xterm', 
       await reachable(page.getByRole('button', { name: 'Save', exact: true }));
       await showGit(page);
       expect(await page.getByTestId('document-surface').isVisible()).toBe(false);
+      await expandIndex(page);
       await group(page, 'index').getByRole('button', { name: 'Review changes README.md', exact: true }).click();
       await page.locator('.monaco-diff-editor:visible').waitFor();
       await page.waitForFunction(() => window.monaco.editor.getModels().some(model => model.getValue() === 'HEAD text'));
@@ -295,11 +328,12 @@ describe('Source control in the production browser with real Monaco and xterm', 
       expect(await page.evaluate(() => window.__sc.saves)).toEqual(savesBeforeReview);
       await page.getByRole('button', { name: 'Collapse navigation', exact: true }).click();
       expect(await page.locator('aside').first().evaluate(el => el.getBoundingClientRect().width)).toBe(56);
-      await page.getByRole('button', { name: 'Hide navigator', exact: true }).click();
+      await showTerminal(page);
       await showTab(page, 'Agents');
       await showGit(page);
       await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
       await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+      await showTerminal(page);
       expect((await models(page)).find(model => model.id === initial[0].id)).toEqual(initial[0]);
       expect((await models(page)).filter(model => model.uri.startsWith('inmemory://git-review/'))).toEqual(reviewModels);
       // xterm preserves the buffer while hidden; its DOM repaint follows the
@@ -315,6 +349,42 @@ describe('Source control in the production browser with real Monaco and xterm', 
       await clean(run, 'navigation');
     } finally { await run.context.close(); }
   }, 60_000);
+
+  it('reviews JavaScript with the bundled worker and keeps selection through list and tree views', async () => {
+    const run = await open(1280), { page } = run;
+    try {
+      await page.evaluate(() => {
+        const path = 'resources/js/board.js';
+        window.__sc.extraEntries = [{ id: 'board', relativePath: path, displayPath: path, originalPath: '',
+          indexCode: '.', worktreeCode: 'M', kind: 'tracked', canStage: true, canUnstage: false, disabledReason: '' }];
+        const bridge = window.go.main.App;
+        const diff = async request => {
+          const result = await bridge.ReadSourceControlDiff(request);
+          result.diff.relativePath = path;
+          result.diff.original.text = 'const theme = "classic";';
+          result.diff.modified.text = 'const theme = "midnight";';
+          return result;
+        };
+        window.go.main.App = new Proxy(bridge, { get: (target, key) => key === 'ReadSourceControlDiff' ? diff : target[key] });
+      });
+      await showGit(page);
+      const work = group(page, 'worktree');
+      const box = work.getByRole('checkbox', { name: 'Select working tree file resources/js/board.js', exact: true });
+      await box.check();
+      const worker = page.waitForResponse(response => response.url() === new URL('/vs/language/typescript/tsWorker.js', server.url).href);
+      await work.getByRole('button', { name: 'Review changes resources/js/board.js', exact: true }).click();
+      await page.locator('.monaco-diff-editor:visible').waitFor();
+      expect((await worker).ok()).toBe(true);
+      await git(page).getByRole('button', { name: 'File list', exact: true }).click();
+      expect(await box.isChecked()).toBe(true);
+      expect(await work.getByRole('button', { name: 'resources/js', exact: true }).count()).toBe(0);
+      await git(page).getByRole('button', { name: 'Folder tree', exact: true }).click();
+      expect(await work.getByRole('button', { name: 'resources/js', exact: true }).isVisible()).toBe(true);
+      expect(await box.isChecked()).toBe(true);
+      expect(await calls(page, 'stage')).toEqual([]);
+      await clean(run, 'javascript-review');
+    } finally { await run.context.close(); }
+  }, 30_000);
 
   // A wrong captured checkout, dropped early event, auto-push, or modal key leak fails this journey.
   it('selects ranges, remembers offscreen checks and stages just the marked files in a large folder', async () => {
@@ -355,8 +425,8 @@ describe('Source control in the production browser with real Monaco and xterm', 
     try {
       await source(page).click(); await page.keyboard.type(' dirty-A');
       await showGit(page);
-      await group(page, 'worktree').getByRole('checkbox').check();
-      await group(page, 'worktree').getByRole('button', { name: 'Stage selected', exact: true }).click();
+      await group(page, 'worktree').getByRole('checkbox', { name: 'Select working tree file README.md', exact: true }).check();
+      await git(page).getByRole('button', { name: 'Stage selected', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Unsaved changes before staging' }); await dialog.waitFor();
       expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
       const before = await models(page);
@@ -369,25 +439,28 @@ describe('Source control in the production browser with real Monaco and xterm', 
       await page.evaluate(() => { window.__sc.holdStatus = true; });
       await dialog.getByRole('button', { name: 'Stage disk version', exact: true }).click();
       await page.waitForFunction(() => !!window.__sc.releaseStatus);
-      await page.getByTestId('terminal-surface').getByText('worktree-b', { exact: true }).click();
+      await switchCheckout(page, 'worktree-b');
       await page.waitForFunction(() => window.__sc.calls.some(call => call.method === 'inspect' && call.request.projectName === 'worktree-b'));
       await page.evaluate(() => { window.__sc.holdStatus = false; window.__sc.releaseStatus(); });
       await page.waitForFunction(() => window.__sc.calls.some(call => call.method === 'stage'));
       expect((await calls(page, 'stage'))[0].request).toMatchObject({ repository: { context: { projectName: 'worktree-a' }, rootKey: 'a'.repeat(64), repositoryKey: 'repository-worktree-a' }, entries: [{ entryId: 'readme', diskRevision: '' }] });
-      await page.getByTestId('terminal-surface').getByText('worktree-a', { exact: true }).click();
+      await switchCheckout(page, 'worktree-a');
       await git(page).getByText('Stage: Completed', { exact: true }).waitFor();
+      await expandIndex(page);
       await group(page, 'index').getByRole('button', { name: 'Unstage file README.md', exact: true }).click();
       await git(page).getByText('Unstage: Completed', { exact: true }).waitFor();
       await git(page).getByLabel('Commit message', { exact: true }).fill('reviewed index');
-      await reachable(git(page).getByRole('button', { name: 'Commit', exact: true }));
-      await git(page).getByRole('button', { name: 'Commit', exact: true }).click();
+      const commit = git(page).getByRole('button', { name: /^Commit\b/ });
+      await reachable(commit);
+      await commit.click();
       await git(page).getByText('fixture hook refused commit', { exact: true }).waitFor();
       expect(await git(page).getByRole('textbox', { name: /^Commit message/ }).inputValue()).toBe('reviewed index');
       expect(await calls(page, 'push')).toEqual([]);
       await page.evaluate(() => { window.__sc.failCommit = false; });
-      await git(page).getByRole('button', { name: 'Commit', exact: true }).click();
+      await commit.click();
       await page.waitForFunction(() => document.querySelector('textarea:not(.inputarea)')?.value === '');
       expect(await calls(page, 'push')).toEqual([]);
+      await git(page).getByRole('button', { name: 'Push…', exact: true }).click();
       await git(page).getByRole('combobox').selectOption('origin-id');
       await git(page).getByLabel('Remote branch', { exact: true }).fill('review/topic');
       await reachable(git(page).getByRole('button', { name: 'Push', exact: true }));
@@ -414,6 +487,7 @@ describe('Source control in the production browser with real Monaco and xterm', 
       await page.getByRole('button', { name: 'Save', exact: true }).waitFor({ state: 'visible' });
       expect(await calls(page, 'stage')).toEqual([]);
       await showGit(page);
+      await expandIndex(page);
       await group(page, 'index').getByRole('button', { name: 'Review changes README.md', exact: true }).click();
       await page.waitForFunction(() => window.monaco.editor.getModels().some(model => model.getValue() === 'HEAD text'));
       const retained = await models(page);
@@ -427,7 +501,7 @@ describe('Source control in the production browser with real Monaco and xterm', 
     } finally { await run.context.close(); }
   }, 60_000);
 
-  it('keeps navigator tabs beside both file and review, with a usable editor at 1000px', async () => {
+  it('keeps Files docked and gives Git the full workspace with a readable diff at 1000px', async () => {
     const run = await open(1000), { page } = run;
     try {
       await showTab(page, 'Files');
@@ -441,14 +515,18 @@ describe('Source control in the production browser with real Monaco and xterm', 
       expect(narrow.navigator.right).toBeLessThanOrEqual(narrow.widget.x);
       await showGit(page);
       expect(await page.getByTestId('document-surface').isVisible()).toBe(false);
-      expect(await page.getByTestId('terminal-surface').isVisible()).toBe(true);
+      expect(await page.getByTestId('terminal-surface').isVisible()).toBe(false);
       await reachable(git(page).getByRole('button', { name: 'Pull', exact: true }));
+      await expandIndex(page);
       await group(page, 'index').getByRole('button', { name: 'Review changes README.md' }).click();
       await page.locator('.monaco-diff-editor:visible').waitFor();
       const diff = await measure(page, 'compact-diff-1000', '.monaco-diff-editor');
       expect(diff.widget.width).toBeGreaterThanOrEqual(400);
-      expect(diff.navigator.width).toBe(300);
-      expect(diff.navigator.right).toBeLessThanOrEqual(diff.widget.x);
+      expect(diff.navigator.width).toBeGreaterThan(750);
+      const tree = await git(page).locator('.git-changes-scroll').boundingBox();
+      expect(tree.width).toBeGreaterThanOrEqual(300);
+      expect(tree.x + tree.width).toBeLessThanOrEqual(diff.widget.x + 1);
+      expect(diff.widget.right).toBeLessThanOrEqual(diff.navigator.right + 1);
       const nav = page.getByRole('tablist', { name: 'Workspace navigation' });
       for (const name of ['Agents', 'Files', 'Git']) await reachable(nav.getByRole('tab', { name, exact: true }));
       await reachable(page.getByRole('button', { name: 'Close review README.md · worktree-a · C:/fake/worktree-a', exact: true }));

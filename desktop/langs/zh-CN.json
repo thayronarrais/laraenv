@@ -3177,6 +3177,11 @@
     }
   },
   "git": {
+    "filterFiles": "筛选文件",
+    "treeView": "文件夹树",
+    "listView": "文件列表",
+    "selectedCount": "已选 {{count}} 项",
+    "commitStaged": "提交 {{count}} 个已暂存文件",
     "openProject": "打开 {{project}} 的 Git",
     "pull": "拉取",
     "pullHint": "仅通过快进从 {{upstream}} 更新",

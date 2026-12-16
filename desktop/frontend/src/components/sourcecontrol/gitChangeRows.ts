@@ -46,10 +46,19 @@ export function buildChanges(entries: GitEntry[], layer: GitLayer, query: string
   return { root, eligible, total };
 }
 
-export function expandedRows(root: Directory, collapsed: GitTreeCollapse, searching: boolean) {
+export type GitLayout = 'compact' | 'tree' | 'list';
+
+export function expandedRows(root: Directory, collapsed: GitTreeCollapse, searching: boolean, layout: GitLayout = 'compact') {
   const rows: ChangeRow[] = [];
   function visit(node: Directory, depth: number) {
-    for (const folder of node.folders.values()) {
+    for (const child of node.folders.values()) {
+      if (layout === 'list') { visit(child, 0); continue; }
+      let folder = child;
+      if (layout === 'tree') {
+        while (!folder.files.length && folder.folders.size === 1) folder = folder.folders.values().next().value!;
+        // The last directory owns exactly the same selectable paths as the first.
+        if (folder !== child) folder = { ...folder, name: folder.path.slice(child.path.length - child.name.length).split('/').join(' / ') };
+      }
       const expanded = searching || collapsed[folder.path] !== true;
       rows.push({ folder, depth, expanded });
       if (expanded) visit(folder, depth + 1);
@@ -57,5 +66,10 @@ export function expandedRows(root: Directory, collapsed: GitTreeCollapse, search
     for (const entry of node.files) rows.push({ entry, depth });
   }
   if (searching || collapsed[''] !== true) visit(root, 0);
+  if (layout === 'list') rows.sort((a, b) => {
+    if (!('entry' in a) || !('entry' in b)) return 0;
+    const ap = displayPath(a.entry), bp = displayPath(b.entry);
+    return compare(ap.slice(ap.lastIndexOf('/') + 1), bp.slice(bp.lastIndexOf('/') + 1)) || compare(ap, bp);
+  });
   return rows;
 }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serializeWorkspace } from "../serialize";
 import { group, leaf, tab, ws } from "./helpers";
 import type { OpenProjectRequest } from '../types';
+import type { WorkspaceSelection } from '../../workspace/types';
 
 // Keep the workspace, groups, split panes and Terminal component real. Only
 // the native PTY bridge and xterm renderer need substitutes in jsdom.
@@ -98,6 +99,8 @@ const agent = (id: string) => leaf(id, {
 type OpenTerminalView = { terminalId: string; label: string; hint: string; active: boolean };
 type WorkspaceExtras = {
   activeSurface?: "terminal" | "documents" | "navigator";
+  restoreSelection?: boolean;
+  onWorkspaceSelectionChange?: (selection: WorkspaceSelection) => void;
   focusTerminalRequest?: { terminalId: string; seq: number };
   onOpenTerminalsChange?: (terminals: OpenTerminalView[]) => void;
   flash?: (message: string) => void;
@@ -222,6 +225,19 @@ describe("terminal workspace first use", () => {
     expect(bridge.ssh).toHaveBeenCalledTimes(1);
     expect(bridge.resume.mock.calls).toEqual([["left"]]);
     expect(host.querySelectorAll(".xterm")).toHaveLength(3);
+  });
+
+  it("restores the selected workspace for Git without taking focus or relaunching sessions when returning", async () => {
+    const selection = vi.fn();
+    await render(false, undefined, { restoreSelection: true, activeSurface: 'navigator', onWorkspaceSelectionChange: selection });
+    expect(selection).toHaveBeenLastCalledWith({ kind: 'local', context: { kind: 'agent', sessionId: 'left' } });
+    expect(bridge.focusAgent).not.toHaveBeenCalledWith('left');
+    expect(host.contains(document.activeElement)).toBe(false);
+    await render();
+    expect(bridge.focusAgent).toHaveBeenLastCalledWith('left');
+    expect(bridge.load).toHaveBeenCalledTimes(1);
+    expect(bridge.resume).toHaveBeenCalledTimes(2);
+    expect(bridge.stop).not.toHaveBeenCalled();
   });
 
   it("runs an explicit command while hidden without creating an unused default shell", async () => {

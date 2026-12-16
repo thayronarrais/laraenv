@@ -74,7 +74,7 @@ const toolbar = async (tab:string) => { if(nav().style.display === 'none') await
 it('one navigator preserves mounted panel inputs, PTYs and dirty documents through tabs, hide and pages',async () => {
  await go(); const agents=host.querySelector<HTMLInputElement>('[aria-label="agent filter"]')!; agents.value='kept';
  await click('Edit buffer'); await toolbar('files'); const files=host.querySelector('#workspace-panel-files'); await toolbar('git'); const git=host.querySelector('#workspace-panel-git');
- await click('workspace.navigation.hide');await click('sidebar.nav.dashboard');await click('sidebar.nav.terminal');await toolbar('agents');
+ await click('terminal.app.terminalLabel');await click('sidebar.nav.dashboard');await click('sidebar.nav.terminal');await toolbar('agents');
  expect(host.querySelector('[aria-label="agent filter"]')).toBe(agents);expect(agents.value).toBe('kept');expect(host.querySelector('#workspace-panel-files')).toBe(files);expect(host.querySelector('#workspace-panel-git')).toBe(git);
  expect(mock.mounts).toBe(1);expect(mock.documentMounts).toBe(1);expect(mock.controller.buffers[0].text).toBe('unsaved');
  await click('sidebar.collapse');expect(host.querySelector('aside')!.style.width).toBe('56px');expect(host.querySelector('button[aria-label="sidebar.nav.settings"]')).not.toBeNull();
@@ -91,9 +91,65 @@ it('files and Git follow selected leaves while a manual fallback cannot override
 });
 it('navigator typing owns shortcuts and explicit terminal request releases navigator input',async () => {
  await go();await act(async () => mock.terminalProps.onWorkspaceSelectionChange({kind:'local',context:{kind:'project',projectName:'demo'}}));await toolbar('git');
- const field=host.querySelector<HTMLTextAreaElement>('#workspace-panel-git textarea')!;await act(async () => field.focus());expect(mock.auto.blocked).toBe(true);expect(mock.terminalProps.activeSurface).toBe('navigator');
+ const field=host.querySelector<HTMLInputElement>('#workspace-panel-git input[type="search"]')!;await act(async () => field.focus());expect(mock.auto.blocked).toBe(true);expect(mock.terminalProps.activeSurface).toBe('navigator');
  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown',{key:'x',bubbles:true,cancelable:true})));expect(mock.customRun).not.toHaveBeenCalled();
  await act(async () => mock.terminalProps.onActiveSurfaceChange('terminal'));expect(document.activeElement).not.toBe(field);expect(mock.terminalProps.activeSurface).toBe('terminal');
+ expect(nav().style.display).toBe('none');expect(mock.terminalProps.active).toBe(true);
+});
+it('restores a saved full-width Git tab without assigning terminal shortcuts or focus',async () => {
+ localStorage.setItem('laraenv.workspaceNavigation',JSON.stringify({ version:1, primaryCollapsed:false, sidebarVisible:true, sidebarWidth:380, sidebarTab:'git' }));
+ await mount();
+ expect(mock.terminalProps.restoreSelection).toBe(false);
+ expect(mock.terminalProps.activeSurface).toBe('terminal');
+ await click('sidebar.nav.terminal');
+ expect(mock.terminalProps.restoreSelection).toBe(true);
+ expect(mock.terminalProps.active).toBe(false);
+ expect(mock.terminalProps.activeSurface).toBe('navigator');
+ expect(mock.auto.blocked).toBe(true);
+ expect(nav().style.width).toBe('100%');
+ await click('terminal.app.terminalLabel');
+ expect(mock.terminalProps.active).toBe(true);
+ expect(mock.terminalProps.activeSurface).toBe('terminal');
+ await toolbar('files');
+ expect(nav().style.width).toBe('380px');
+ expect(mock.mounts).toBe(1);
+});
+it.each([1090, 620])('returns from a Git review or source file to the same selection at %s px',async width => {
+ await go();await measure(width,'workspace-navigation-area');
+ await act(async () => mock.terminalProps.onWorkspaceSelectionChange({kind:'local',context:{kind:'project',projectName:'demo'}}));
+ await toolbar('git');
+ const panel=host.querySelector<HTMLElement>('#workspace-panel-git')!;
+ const file=panel.querySelector<HTMLInputElement>('input[aria-label="git.select.worktree readme.md"]')!;
+ const preview=panel.querySelector<HTMLButtonElement>('button[aria-label="git.review readme.md"]')!;
+ const doc=host.querySelector<HTMLElement>('[data-testid="document-surface"]')!;
+ await act(async()=>file.click());
+ expect(file.checked).toBe(true);
+ for (const [action,back] of [['git.review readme.md','tab'],['git.openFile readme.md','hide']]) {
+   await click(action);
+   expect(panel.hidden).toBe(false);
+   expect(panel.contains(doc)).toBe(true);
+   expect(doc.classList.contains('git-document-surface')).toBe(true);
+   expect(preview.getAttribute('aria-current')).toBe(action==='git.review readme.md' ? 'true' : null);
+   expect(nav().style.display).not.toBe('none');
+   expect(doc.style.width).toBe('100%');
+   expect(doc.style.display).toBe('block');
+   expect(mock.terminalProps.active).toBe(false);
+   await act(async () => doc.querySelector<HTMLInputElement>('[aria-label="source input"]')!.focus());
+   expect(mock.terminalProps.activeSurface).toBe('documents');
+   if(back==='tab') await toolbar('git'); else await click('workspace.navigation.hideEditor');
+   expect(doc.style.display).toBe('none');
+   expect(preview.hasAttribute('aria-current')).toBe(false);
+   expect(panel.hidden).toBe(false);
+   expect(mock.terminalProps.activeSurface).toBe('navigator');
+   expect(panel.contains(file)).toBe(true);
+   expect(file.checked).toBe(true);
+ }
+ await click('terminal.app.terminalLabel');
+ expect(mock.terminalProps.active).toBe(true);
+ expect(host.querySelector('[data-testid="workspace-surfaces"]')!.contains(doc)).toBe(true);
+ await toolbar('git');
+ expect(file.checked).toBe(true);
+ expect(mock.mounts).toBe(1); expect(mock.documentMounts).toBe(1);
 });
 it('stable dock/drawer sizing uses outer area and retains preferred widths while actual split changes at719/720',async () => {
  await go();await toolbar('files');await measure(1138,'workspace-navigation-area');await measure(838);expect(nav().parentElement!.style.width).toBe('300px');
@@ -106,7 +162,7 @@ it('stable dock/drawer sizing uses outer area and retains preferred widths while
  await measure(719);expect(host.querySelector('[data-testid="workspace-surfaces"] [role="tablist"]')).not.toBeNull();await measure(720);expect(host.querySelector('[data-testid="workspace-surfaces"] [role="tablist"]')).toBeNull();
  expect(JSON.parse(localStorage.getItem('laraenv.workspaceNavigation')!).sidebarWidth).toBe(300);
 });
-it.each(['file','diff'])('opening a %s keeps the navigator docked and switches just the narrow work area',async kind => {
+it.each(['file','diff'])('opening a %s keeps navigation accessible and allows returning to the terminal',async kind => {
  await go();await measure(772,'workspace-navigation-area');await measure(472);await toolbar('files');await click('workspace.navigation.hideEditor');
  await act(async () => mock.terminalProps.onWorkspaceSelectionChange({kind:'local',context:{kind:'project',projectName:'demo'}}));
  await toolbar(kind==='file'?'files':'git');expect(mock.controller.visible).toBe(false);
@@ -158,7 +214,7 @@ it('exposes one visible tab set and reopens the selected tab through a visible c
  await go();
  const visible=()=>[...host.querySelectorAll('button')].filter(b=>!b.closest('[hidden]') && !b.closest('[style*="display: none"]'));
  for(const tab of ['agents','files','git']) expect(visible().filter(b=>b.textContent?.trim()===`workspace.navigation.${tab}` || b.getAttribute('aria-label')===`workspace.navigation.${tab}`)).toHaveLength(1);
- await toolbar('git'); await click('workspace.navigation.hide');
+ await toolbar('git'); await click('terminal.app.terminalLabel');
  const reopen=visible().find(b=>b.getAttribute('aria-label')==='workspace.navigation.show'); expect(reopen).toBeTruthy(); expect(reopen!.getAttribute('aria-controls')).toBe('workspace-navigator'); expect(reopen!.getAttribute('aria-expanded')).toBe('false');
  await act(async()=>reopen!.click()); expect(nav().style.display).not.toBe('none'); expect(host.querySelector('#workspace-tab-git')!.getAttribute('aria-selected')).toBe('true'); expect(mock.mounts).toBe(1);expect(mock.documentMounts).toBe(1);
 });

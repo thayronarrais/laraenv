@@ -26,3 +26,19 @@ it('clamps rendered drawer width without updating the saved width or including i
   view.rerender(<WorkspaceNavigator preferences={{ ...preferences, sidebarVisible: false }} active compact onUpdate={update} onClaimNavigator={vi.fn()} panels={{ agents: 'A', files: 'F', git: 'G' }} />);
   expect(drawer.style.width).toBe('280px'); rect.mockRestore();
 });
+it.each([false, true])('uses full width for Git without changing the saved navigator width, compact=%s', compact => {
+  const update = vi.fn();
+  const props = { active: true, compact, onUpdate: update, onClaimNavigator: vi.fn(), panels: { agents: 'A', files: 'F', git: <Filter /> } };
+  const git = { ...preferences, sidebarTab: 'git' as const };
+  const view = render(<WorkspaceNavigator {...props} preferences={git} />);
+  const navigator = screen.getByRole('complementary');
+  expect(navigator.style.width).toBe('100%');
+  expect(navigator.parentElement!.style.width).toBe('100%');
+  expect(screen.queryByRole('separator')).toBeNull();
+  expect(screen.getByRole('tab',{name:'workspace.navigation.git'}).getAttribute('aria-selected')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'terminal.app.terminalLabel' }));
+  expect(update).toHaveBeenLastCalledWith({ sidebarVisible: false });
+  view.rerender(<WorkspaceNavigator {...props} preferences={preferences} />);
+  expect(navigator.style.width).toBe('390px');
+  expect(screen.getByRole('separator')).toBeTruthy();
+});

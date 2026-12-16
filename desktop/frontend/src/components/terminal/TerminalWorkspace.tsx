@@ -60,6 +60,7 @@ export default function TerminalWorkspace({
   detached = false,
   detachedSeed,
   active = false,
+  restoreSelection = false,
 }: {
   transferSlot?: HTMLElement | null;
   openRequest?: OpenProjectRequest | null;
@@ -78,6 +79,8 @@ export default function TerminalWorkspace({
   // Whether the terminal canvas is visible. Starts its saved/default sessions
   // on first use and gates Ctrl+T / Ctrl+W while the page is hidden.
   active?: boolean;
+  // Git needs the saved workspace's selected project even while covering the PTY.
+  restoreSelection?: boolean;
 } = {}) {
   // Named `tt`, not `t` — this file pervasively uses `t` as a local Tab
   // variable (closeTab, closePane, setLeafRuntime, splitActive, detachTab),
@@ -106,7 +109,7 @@ export default function TerminalWorkspace({
   const wsRef = useRef(ws);
   const termRef = useRef(terminals);
   const initializationStarted = useRef(false);
-  const needsInitialization = active || detached || !!openRequest || !!focusAgentRequest || !!focusTerminalRequest || attachSeeds.length > 0;
+  const needsInitialization = active || restoreSelection || detached || !!openRequest || !!focusAgentRequest || !!focusTerminalRequest || attachSeeds.length > 0;
   // Read current requests after asynchronous profile/layout loading. They may
   // arrive while first activation is already restoring the workspace.
   const hasExplicitRequest = useRef(false);

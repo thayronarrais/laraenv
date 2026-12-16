@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Bot, TerminalSquare, ScrollText, Network, PanelLeftClose, PanelLeftOpen, PanelRightOpen } from "lucide-react";
@@ -281,13 +281,13 @@ function MainApp() {
     setRuntimeDownloadRequest(previous => ({seq:(previous?.seq ?? 0)+1,kind,version}));
     setPage("downloads");
   };
-  const [activeSurface, setActiveSurface] = useState<ActiveSurface>("terminal");
   const [workspaceSelection, setWorkspaceSelection] = useState<WorkspaceSelection>({ kind: 'local', context: null });
   const [manualProjectContext, setManualProjectContext] = useState<WorkspaceContextRef | null>(null);
   const workspaceContext = workspaceSelection.kind === 'local' ? workspaceSelection.context ?? manualProjectContext : null;
   const [openFilesRequest, setOpenFilesRequest] = useState<{ seq: number } | null>(null);
   const [compactView, setCompactView] = useState<WorkspaceView>("terminal");
   const [navigation, setNavigation] = useState(readNavigationPreferences);
+  const [requestedSurface, setActiveSurface] = useState<ActiveSurface>('terminal');
   const updateNavigation = useCallback((patch: NavigationPreferencesPatch) => setNavigation(current => updateNavigationPreferences(current, patch)), []);
   useEffect(() => writeNavigationPreferences(navigation), [navigation]);
   const [outerWidth, setOuterWidth] = useState(1200);
@@ -298,15 +298,31 @@ function MainApp() {
   const drawer = outerWidth < 640;
   const [drawerDismissed, setDrawerDismissed] = useState(false);
   const navigatorVisible = navigation.sidebarVisible && !(drawer && drawerDismissed);
+  const gitVisible = navigatorVisible && navigation.sidebarTab === 'git';
   const panelActive = (tab: NavigatorTab) => page === 'terminal' && navigatorVisible && navigation.sidebarTab === tab;
+  const activeSurface = panelActive('git') && requestedSurface === 'terminal' ? 'navigator' : requestedSurface;
   const [availableWidth, setAvailableWidth] = useState(1000);
   const [windowFocused, setWindowFocused] = useState(document.hasFocus());
   const workspaceArea = useRef<HTMLDivElement>(null);
-  const documentSurface = useRef<HTMLDivElement>(null);
+  const documentSlot = useRef<HTMLDivElement>(null);
+  const [reviewSlot, setReviewSlot] = useState<HTMLDivElement | null>(null);
+  // Changing a portal target would remount Monaco and dispose open models. Move
+  // its stable host between the Files split and Git's review column before paint.
+  const [editorHost] = useState(() => {
+    const host = document.createElement('div');
+    host.style.display = 'contents';
+    return host;
+  });
+  const inlineSlot = gitVisible ? reviewSlot : null;
+  useLayoutEffect(() => {
+    const slot = inlineSlot ?? documentSlot.current;
+    slot?.appendChild(editorHost);
+    return () => editorHost.remove();
+  }, [editorHost, inlineSlot]);
   const resizePointer = useRef<number | null>(null);
-  const compact = availableWidth < 720;
+  const compact = !gitVisible && availableWidth < 720;
   const [gitDocumentOpen, setGitDocumentOpen] = useState(false);
-  const editorContext = navigation.sidebarTab === 'files' || (navigation.sidebarTab === 'git' && gitDocumentOpen);
+  const editorContext = navigation.sidebarTab === 'files' || (gitVisible && gitDocumentOpen);
   const documents = useDocumentWorkspace({ pageActive: page === "terminal" && editorContext && (!compact || compactView === "documents"), windowFocused, api: workspaceDocumentApi });
   const stage = useStageDocuments(documents);
   const stagePending = useRef(false);
@@ -325,13 +341,15 @@ function MainApp() {
   const reviews = useGitReviews(sourceControlApi);
   const hasDocuments = !!(documents.tabs.length || reviews.tabs.length || documents.failedOpen);
   const editorOpen = hasDocuments && editorContext && documents.visible;
+  const activeReview = gitVisible && editorOpen ? reviews.tabs.find(tab => tab.id === reviews.activeTabId) : undefined;
+  const terminalVisible = !gitVisible && (!compact || !editorOpen || compactView === 'terminal');
   const showEditorButton = hasDocuments && !editorOpen && navigation.sidebarTab === 'files';
   useEffect(() => {
     if (!editorOpen && activeSurface === 'documents') {
-      setActiveSurface('terminal');
+      setActiveSurface(gitVisible ? 'navigator' : 'terminal');
       setCompactView('terminal');
     }
-  }, [editorOpen, activeSurface]);
+  }, [editorOpen, activeSurface, gitVisible]);
   const sourceControl: SourceControlOptions = { context: workspaceContext, active: panelActive('git'), windowFocused,
     beforeStage: async (snapshot, entries) => {
       if (actionsBlocked()) return null;
@@ -350,9 +368,13 @@ function MainApp() {
     if (surface === "terminal" && navigationArea.current?.contains(document.activeElement) && !document.activeElement?.matches('.xterm textarea')) {
       (document.activeElement as HTMLElement | null)?.blur();
     }
+    if (surface === 'terminal' && gitVisible) {
+      setGitDocumentOpen(false);
+      updateNavigation({ sidebarVisible: false });
+    }
     setActiveSurface(surface);
     if (surface !== 'navigator') setCompactView(surface);
-  }, []);
+  }, [gitVisible, updateNavigation]);
   const openWorkspaceFiles = useCallback((_context: WorkspaceContextRef | null) => {
     if (blocked.current || stagePending.current) return;
     setDrawerDismissed(false);
@@ -363,11 +385,16 @@ function MainApp() {
     if (actionsBlocked()) return false;
     setGitDocumentOpen(navigation.sidebarTab === 'git');
     documents.setVisible(true); changeSurface('documents');
-    if (drawer) setDrawerDismissed(true);
+    if (drawer && !gitVisible) setDrawerDismissed(true);
     return true;
   };
   const hideEditor = () => {
     if (actionsBlocked()) return;
+    if (gitVisible) {
+      setGitDocumentOpen(false);
+      claimNavigator();
+      return;
+    }
     documents.setVisible(false);
     changeSurface('terminal');
   };
@@ -378,7 +405,7 @@ function MainApp() {
   const selectNavigator = (tab: NavigatorTab) => {
     if (actionsBlocked()) return;
     setDrawerDismissed(false);
-    if (tab !== navigation.sidebarTab) setGitDocumentOpen(false);
+    setGitDocumentOpen(false);
     updateNavigation({ sidebarVisible: true, sidebarTab: tab }); claimNavigator();
     if (tab === 'files' && workspaceSelection.kind === 'ssh') {
       seqRef.current += 1; setOpenFilesRequest({ seq: seqRef.current });
@@ -507,7 +534,8 @@ function MainApp() {
     if (actionsBlocked()) return;
     seqRef.current += 1;
     setOpenRequest({ kind: "project", name, terminalKind, seq: seqRef.current });
-    hideEditor();
+    documents.setVisible(false);
+    changeSurface('terminal');
     setPage("terminal");
   };
 
@@ -849,7 +877,11 @@ function MainApp() {
           <div className="absolute inset-0" style={{ display: page === "terminal" ? "block" : "none" }}>
             <div ref={navigationArea} data-testid="workspace-navigation-area" className="glass workspace-frame relative flex h-full min-h-0 overflow-hidden p-0">
               <WorkspaceNavigator preferences={{ ...navigation, sidebarVisible: navigatorVisible }} active={page === 'terminal'} compact={drawer}
-                onUpdate={patch => { if (patch.sidebarTab) selectNavigator(patch.sidebarTab); else updateNavigation(patch); }} onClaimNavigator={claimNavigator}
+                onUpdate={patch => {
+                  if (patch.sidebarTab) selectNavigator(patch.sidebarTab);
+                  else if (gitVisible && patch.sidebarVisible === false) changeSurface('terminal');
+                  else updateNavigation(patch);
+                }} onClaimNavigator={claimNavigator}
                 panels={{
                   agents: <Agents active={panelActive('agents')} flash={flash} enabled={agentSessionsEnabled} enabling={agentFeatureSaving}
                     onEnable={() => void enableAgentSessions()} selectedSessionId={activeAgentSessionId} onSelect={session => setActiveAgentSessionId(session.id)}
@@ -859,9 +891,11 @@ function MainApp() {
                   files: <WorkspaceFilesPanel selection={workspaceSelection} context={workspaceContext} active={panelActive('files')}
                     onSelectProject={projectName => { setManualProjectContext({ kind: 'project', projectName }); claimNavigator(); }} onOpenDocument={openDocument} onClaimNavigator={claimNavigator} />,
                   git: <WorkspaceSourceControl options={sourceControl} buffers={documents.buffers} onClaimNavigator={claimNavigator} onOpenDocument={openDocument}
+                    reviewSlot={setReviewSlot} reviewing={gitVisible && editorOpen}
+                    activeReview={activeReview && { entryId: activeReview.entryId, layer: activeReview.layer, repositoryKey: activeReview.ref.repositoryKey }}
                     onOpenReview={(ref, expected, entryId, layer, root) => { if (revealEditor()) void reviews.open(ref, expected, entryId, layer, root); }} />,
                 }} />
-              <section className="flex min-w-0 flex-1 flex-col">
+              <section className="flex min-h-0 min-w-0 flex-1 flex-col" style={{ display: gitVisible ? 'none' : undefined }}>
                 {(!navigatorVisible || showEditorButton) && <header className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-white/10 px-2 text-xs text-white/70">
                   {!navigatorVisible && <>
                     <button type="button" aria-label={t('workspace.navigation.show')} title={t('workspace.navigation.show')} aria-controls="workspace-navigator" aria-expanded={false}
@@ -880,7 +914,7 @@ function MainApp() {
                     <button role="tab" className="rounded px-3 py-1.5 text-white/60 aria-selected:bg-white/10 aria-selected:text-white" aria-selected={compactView === "documents"} onClick={() => changeSurface("documents")}>{t("documents.title")}</button>
                   </div>}
                   <div className="flex min-h-0 flex-1">
-                    <div data-testid="terminal-surface" className="min-w-0 flex-1" style={{ display: compact && editorOpen && compactView === "documents" ? "none" : "block" }}>
+                    <div data-testid="terminal-surface" className="min-w-0 flex-1" style={{ display: terminalVisible ? 'block' : 'none' }}>
                       <TerminalWorkspace
                         transferSlot={transferSlot}
                         openRequest={openRequest}
@@ -894,13 +928,14 @@ function MainApp() {
                         openFilesRequest={openFilesRequest}
                         onOpenWorkspaceFiles={openWorkspaceFiles}
                         flash={flash}
-                        active={page === "terminal" && (!compact || !editorOpen || compactView === "terminal")}
+                        active={page === 'terminal' && terminalVisible}
+                        restoreSelection={panelActive('git')}
                       />
                     </div>
                     <div role="separator" aria-label={t("documents.title")} aria-orientation="vertical" tabIndex={0}
                       aria-valuemin={20} aria-valuemax={80} aria-valuenow={documents.panelPercent}
                       className="w-1.5 shrink-0 cursor-col-resize bg-white/10 hover:bg-accent/60 focus:bg-accent/60"
-                      style={{ display: editorOpen && !compact ? "block" : "none", touchAction: "none" }}
+                      style={{ display: editorOpen && !compact && !gitVisible ? "block" : "none", touchAction: "none" }}
                       onPointerDown={event => { if (event.button !== 0) return; resizePointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); claimDocuments(); }}
                       onPointerMove={event => {
                         if (resizePointer.current !== event.pointerId) return;
@@ -910,9 +945,13 @@ function MainApp() {
                       onPointerUp={() => { resizePointer.current = null; }} onPointerCancel={() => { resizePointer.current = null; }}
                       onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); claimDocuments(); documents.setPanelPercent(Math.min(80, Math.max(20, documents.panelPercent + (event.key === "ArrowLeft" ? 2 : -2)))); } }}
                     />
-                    <div ref={documentSurface} data-testid="document-surface" role="region" aria-label={t('workspace.navigation.editor')} className="min-w-0 shrink-0" style={{ width: compact ? "100%" : `${Math.max(400, availableWidth * documents.panelPercent / 100)}px`, display: editorOpen && (!compact || compactView === "documents") ? "block" : "none" }}>
-                      <DocumentWorkspace controller={documents} reviews={reviews} context={workspaceContext} active={page === 'terminal' && editorOpen && (!compact || compactView === 'documents')} onClaimDocuments={claimDocuments} onHide={hideEditor} />
-                    </div>
+                    <div ref={documentSlot} className="contents" />
+                    {createPortal(
+                      <div data-testid="document-surface" role="region" aria-label={t('workspace.navigation.editor')}
+                        className={`min-w-0 shrink-0 ${gitVisible ? 'git-document-surface h-full' : ''}`}
+                        style={{ width: compact || gitVisible ? "100%" : `${Math.max(400, availableWidth * documents.panelPercent / 100)}px`, display: editorOpen && (!compact || compactView === "documents") ? "block" : "none" }}>
+                        <DocumentWorkspace controller={documents} reviews={reviews} context={workspaceContext} active={page === 'terminal' && editorOpen && (!compact || compactView === 'documents')} onClaimDocuments={claimDocuments} onHide={hideEditor} />
+                      </div>, editorHost)}
                   </div>
                 </div>
               </section>

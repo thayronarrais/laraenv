@@ -8,4 +8,9 @@ import { loader } from "@monaco-editor/react";
 // populated by scripts/vendor-monaco.mjs and served at the app root.
 export const MONACO_VS_PATH = "/vs";
 
-loader.config({ paths: { vs: MONACO_VS_PATH } });
+// Monaco's language workers run from blob URLs. Their AMD loader needs the
+// full app URL to resolve modules such as vs/language/typescript/tsWorker.js.
+const vs = typeof location !== "undefined" && /^https?:$/.test(location.protocol)
+  ? new URL(MONACO_VS_PATH, location.href).href
+  : MONACO_VS_PATH;
+loader.config({ paths: { vs } });

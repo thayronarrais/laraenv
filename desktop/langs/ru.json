@@ -3230,6 +3230,11 @@
     }
   },
   "git": {
+    "filterFiles": "Фильтр файлов",
+    "treeView": "Дерево папок",
+    "listView": "Список файлов",
+    "selectedCount": "Выбрано файлов — {{count}}",
+    "commitStaged": "Коммит ({{count}} в индексе)",
     "openProject": "Открыть Git для {{project}}",
     "pull": "Pull",
     "pullHint": "Обновить из {{upstream}} только перемоткой вперёд",

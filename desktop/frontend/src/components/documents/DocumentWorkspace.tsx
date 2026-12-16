@@ -69,7 +69,9 @@ export function DocumentWorkspace({ controller, reviews, context, onClaimDocumen
         <button type="button" aria-label={`${t('documents.closeTab')} ${tab.references[0]?.relativePath}`} disabled={controller.handoffPending} className="px-2" onClick={() => void controller.closeTab(tab.id)}>×</button>
       </div>)}
       {reviews?.tabs.map(tab => <div key={tab.id} aria-current={reviews.activeTabId === tab.id} className="flex shrink-0 items-center border-r border-white/10 text-xs aria-[current=true]:bg-white/10">
-        <button type="button" className="max-w-80 truncate px-3 py-2" aria-label={`${tab.relativePath || t('git.review')} · ${t(layerLabels[tab.layer])} · ${tab.root.label} · ${tab.root.path}`} title={`${tab.root.path.replace(/[\\/]$/, '')}/${tab.relativePath}`} onClick={() => reviews.select(tab.id)}>{tab.relativePath || t('git.review')} · {t(layerLabels[tab.layer])} · {tab.root.label}</button>
+        <button type="button" className="git-tab-label max-w-80 truncate px-3 py-2" aria-label={`${tab.relativePath || t('git.review')} · ${t(layerLabels[tab.layer])} · ${tab.root.label} · ${tab.root.path}`} title={`${tab.root.path.replace(/[\\/]$/, '')}/${tab.relativePath}`} onClick={() => reviews.select(tab.id)}>
+          {tab.relativePath || t('git.review')}<span className="git-tab-layer" data-layer={tab.layer}> · {t(layerLabels[tab.layer])}</span><span className="git-tab-root"> · {tab.root.label}</span>
+        </button>
         <button type="button" className="px-2" aria-label={`${t('git.closeReview')} ${tab.relativePath} · ${tab.root.label} · ${tab.root.path}`} onClick={() => reviews.close(tab.id)}>×</button>
       </div>)}
     </div>
